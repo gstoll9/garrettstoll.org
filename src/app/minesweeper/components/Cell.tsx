@@ -1,6 +1,7 @@
 // components/Cell.tsx
 import React from "react";
 import type { CellType } from "../types";
+import { getProbabilityStyle } from "../utils/probabilityStyle";
 import "../styles/Cell.css";
 
 type CellProps = {
@@ -11,25 +12,17 @@ type CellProps = {
     hintsEnabled: boolean;
 };
 
-const getProbabilityColor = (p: number): string => {
-    if (p <= 0.3) {
-      // Green → Yellow
-      const green = Math.round(255 * (1 - p / 0.3));
-      return `rgb(0, ${green}, 0)`;
-    } else {
-      // Yellow → Red
-      const red = 255;
-      const green = Math.round(255 * (1 - (p - 0.3) / 0.7));
-      return `rgb(${red}, ${green}, 0)`;
-    }
-};
-
 export const Cell: React.FC<CellProps> = ({ cell, onClick, onRightClick, hintsEnabled }) => {
 
     let className = "cell";
     if (cell.isRevealed) className += " revealed";
     if (cell.isFlagged) className += " flagged";
     if (cell.isRevealed && !cell.hasMine && cell.adjacentMines) className += ` n${cell.adjacentMines}`;
+
+    // null when hints don't apply to this tile
+    const hint = hintsEnabled && !cell.isRevealed && !cell.isFlagged
+        ? getProbabilityStyle(cell.mineProbability ?? 0)
+        : null;
 
     let content = "";
     if (cell.isRevealed) {
@@ -46,15 +39,8 @@ export const Cell: React.FC<CellProps> = ({ cell, onClick, onRightClick, hintsEn
             onClick={onClick}
             onContextMenu={onRightClick}
             className={className}
-            style={{
-                backgroundColor: 
-                    hintsEnabled && !cell.isRevealed && !cell.isFlagged
-                        ? getProbabilityColor(cell.mineProbability ?? 0)
-                        : undefined,
-                fontSize: hintsEnabled && !cell.isRevealed && !cell.isFlagged ? 'clamp(8px, 2.4vw, 11px)' : undefined, // Smaller font for percentages
-                color: hintsEnabled && !cell.isRevealed && !cell.isFlagged ? 'white' : undefined, // White text for visibility
-                fontWeight: hintsEnabled && !cell.isRevealed && !cell.isFlagged ? 'bold' : 'bold',
-              }}
+            // `background`, not `backgroundColor`: it has to replace the gradient in Cell.css
+            style={hint ? { ...hint, fontSize: 'clamp(8px, 2.4vw, 11px)' } : undefined}
         >
             {content}
         </button>

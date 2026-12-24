@@ -2,111 +2,18 @@
 // hooks/useMinesweeper.ts
 import { useState, useEffect } from "react";
 import type { CellType, GameState } from "../types";
-
-// Count adjacent mines
-const directions: [number, number][] = [
-    [-1, -1], [-1, 0], [-1, 1],
-    [ 0, -1],          [ 0, 1],
-    [ 1, -1], [ 1, 0], [ 1, 1],
-];
-
-function getNeighbors(board: CellType[][], x: number, y: number): CellType[] {
-  const neighbors: CellType[] = [];
-  directions.forEach(([dy, dx]) => {
-    const nx = x + dx;
-    const ny = y + dy;
-    if (nx >= 0 && ny >= 0 && nx < board[0].length && ny < board.length) {
-      neighbors.push(board[ny][nx]);
-    }
-  });
-
-  return neighbors;
-}
-
-// binary linear programming solver for mine probabilities
-function solveMinesweeperProbabilities(A: number[][], b: number[]): number[] {
-  const m = A.length;
-  const n = A[0].length;
-
-  const counts = Array(n).fill(0);
-  let totalSolutions = 0;
-
-  // Iterate over all binary assignments
-  for (let mask = 0; mask < (1 << n); mask++) {
-    let valid = true;
-
-    // Check constraints
-    for (let i = 0; i < m && valid; i++) {
-      let sum = 0;
-      for (let j = 0; j < n; j++) {
-        if (A[i][j] === 1 && (mask & (1 << j))) {
-          sum++;
-        }
-      }
-      if (sum !== b[i]) valid = false;
-    }
-
-    if (valid) {
-      totalSolutions++;
-      for (let j = 0; j < n; j++) {
-        if (mask & (1 << j)) {
-          counts[j]++;
-        }
-      }
-    }
-  }
-
-  // Convert counts to probabilities
-  return counts.map(c => c / totalSolutions);
-}
-
-const generateBoard = (rows: number, cols: number, mines: number): CellType[][] => {
-  const board: CellType[][] = Array.from({ length: rows }, (_, y) =>
-    Array.from({ length: cols }, (_, x) => ({
-      x,
-      y,
-      hasMine: false,
-      isRevealed: false,
-      isFlagged: false,
-      adjacentMines: 0,
-      mineProbability: mines / (rows * cols),
-    }))
-  );
-
-  // Randomly place mines
-  let placed = 0;
-  while (placed < mines) {
-    const x = Math.floor(Math.random() * cols);
-    const y = Math.floor(Math.random() * rows);
-    if (!board[y][x].hasMine) {
-      board[y][x].hasMine = true;
-      placed++;
-    }
-  }
-
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      if (board[y][x].hasMine) continue;
-      directions.forEach(([dy, dx]) => {
-        const ny = y + dy;
-        const nx = x + dx;
-        if (board[ny]?.[nx]?.hasMine) {
-          board[y][x].adjacentMines++;
-        }
-      });
-    }
-  }
-
-  return board;
-};
+import { checkWin, createBoard, directions, getNeighbors, layMines } from "../utils/board";
+import { solveChain, type NumberedTileInfo } from "../utils/solver";
 
 export const useMinesweeper = (rows: number, cols: number, mines: number) => {
-  const [board, setBoard] = useState<CellType[][]>(() => generateBoard(rows, cols, mines));
+  const [board, setBoard] = useState<CellType[][]>(() => createBoard(rows, cols, mines));
   const [gameState, setGameState] = useState<GameState>("starting");
   const [flagging, setFlagging] = useState(false);
-  const [remainingMines, setRemainingMines] = useState(mines);
   const [startTime, setStartTime] = useState<number | null>(null);
   const [elapsedTime, setElapsedTime] = useState(0);
+
+  // counted from the board, so it always matches the flags on it
+  const remainingMines = mines - board.flat().filter(cell => cell.isFlagged).length;
 
   const toggleFlagging = () => {
     setFlagging((prev) => !prev);
@@ -128,20 +35,11 @@ export const useMinesweeper = (rows: number, cols: number, mines: number) => {
   }, [gameState, startTime]);
 
   const resetGame = () => {
-    setBoard(generateBoard(rows, cols, mines));
+    setBoard(createBoard(rows, cols, mines));
     setGameState("starting");
-    setRemainingMines(mines);
     // Reset clock state
     setStartTime(null);
     setElapsedTime(0);
-  };
-
-  const checkWin = (board: CellType[][]) => {
-    return board.every(row => 
-      row.every(cell => 
-        cell.hasMine ? cell.isFlagged : cell.isRevealed
-      )
-    );
   };
 
   // click a number with all its flags to reveal the rest
@@ -202,6 +100,7 @@ export const useMinesweeper = (rows: number, cols: number, mines: number) => {
             !visited.has(`${ny}-${nx}`)
           ) {
             neighbor.isRevealed = true;
+            neighbor.isFlagged = false; // the flag was wrong: this isn't a mine
             if (neighbor.adjacentMines === 0) {
               queue.push([ny, nx]);
             }
@@ -219,75 +118,10 @@ export const useMinesweeper = (rows: number, cols: number, mines: number) => {
     return newBoard;
   };
 
+  // the mines are laid now, so the first click is never a mine and always opens an area
   const firstClick = (x: number, y: number, newBoard: CellType[][]) => {
-
     setStartTime(Date.now());
-    
-    const cell = newBoard[y][x];
-
-    function moveMine(x: number, y: number, newBoard: CellType[][], exclude: CellType[] = []) {
-
-      console.log("Moving mine at", x, y);
-      const oldNeighbors = getNeighbors(newBoard, x, y);
-      const adjacentMines = oldNeighbors.filter(n => n.hasMine).length;
-
-      let newMinePlaced = false;
-      while (!newMinePlaced) {
-        
-        // random new spot
-        const newX = Math.floor(Math.random() * cols);
-        const newY = Math.floor(Math.random() * rows);
-        
-        // make sure there's not a mine there and it's not in the excluded cells
-        if (
-          newBoard[newY][newX].hasMine ||
-          exclude.some(cell => cell.x === newX && cell.y === newY)
-        ) continue;
-
-        console.log("New mine at", newX, newY);
-        // swap mines
-        newBoard[newY][newX].hasMine = true;
-        newBoard[y][x].hasMine = false;
-
-        // update adjacent mines for the new mine
-        const newNeighbors = getNeighbors(newBoard, newX, newY);
-        newNeighbors.forEach(neighbor => {
-          if (!neighbor.hasMine) {
-            newBoard[neighbor.y][neighbor.x].adjacentMines++;
-          }
-        });
-
-        // update adjacent mines for the old mine
-        oldNeighbors.forEach(neighbor => {
-          if (!neighbor.hasMine) {
-            newBoard[neighbor.y][neighbor.x].adjacentMines--;
-          }
-        });
-
-        // update the cell that had the mine moved
-        newBoard[y][x].adjacentMines = adjacentMines;
-
-        // complete
-        newMinePlaced = true;
-      }
-    }
-      
-      // move mine to a different cell
-      if (cell.hasMine && (rows * cols != mines)) {
-        moveMine(x, y, newBoard);
-      }
-
-      // move any neighbor mines
-      if (cell.adjacentMines > 0 && cell.adjacentMines < (rows * cols) - mines - 9) {
-        const startingNeighbors = getNeighbors(newBoard, x, y);
-        // move adjacent mines
-        startingNeighbors.forEach(neighbor => {
-          if (neighbor.hasMine) {
-            moveMine(neighbor.x, neighbor.y, newBoard, [cell, ...startingNeighbors]);
-          }
-        });
-        newBoard[y][x].adjacentMines = 0;
-      }
+    layMines(newBoard, x, y, mines);
   }
 
   // calculate new mine probabilities
@@ -386,13 +220,7 @@ export const useMinesweeper = (rows: number, cols: number, mines: number) => {
     //
     //
 
-    type numberedTileInfo = {
-      numberTile: CellType,
-      coveredNeighbors: CellType[],
-      minesLeft: number,
-    };
-
-    const numberedTiles: numberedTileInfo[] = [];
+    const numberedTiles: NumberedTileInfo[] = [];
     // let updatingCells: CellType[] = [];
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
@@ -435,14 +263,14 @@ export const useMinesweeper = (rows: number, cols: number, mines: number) => {
 
     // get chains of overlapping numbered tiles (BFS for transitivity: A-B and B-C → one chain)
     let remaining = [...numberedTiles];
-    const chains: numberedTileInfo[][] = [];
+    const chains: NumberedTileInfo[][] = [];
 
     while (remaining.length > 0) {
-      const chain: numberedTileInfo[] = [remaining.shift()!];
+      const chain: NumberedTileInfo[] = [remaining.shift()!];
       let i = 0;
       while (i < chain.length) {
         const current = chain[i];
-        const nextRemaining: numberedTileInfo[] = [];
+        const nextRemaining: NumberedTileInfo[] = [];
         for (const nt of remaining) {
           if (current.coveredNeighbors.some(c1 =>
             nt.coveredNeighbors.some(c2 => c1.x === c2.x && c1.y === c2.y)
@@ -460,38 +288,14 @@ export const useMinesweeper = (rows: number, cols: number, mines: number) => {
 
 
     for (const chain of chains) {
-      const A: number[][] = [];
-      const b: number[] = [];
-      const cellIndexMap: Map<string, number> = new Map();
-      const cellList: CellType[] = [];
-      
-      // Build the system of equations
-      chain.forEach((nt, rowIndex) => {
-        const row = Array(cellList.length).fill(0);
-        nt.coveredNeighbors.forEach(c => {
-          const key = `${c.x},${c.y}`;
-          if (!cellIndexMap.has(key)) {
-            cellIndexMap.set(key, cellList.length);
-            cellList.push(c);
-            // expand existing rows
-            A.forEach(r => r.push(0));
-            row.push(1);
-          } else {
-            const colIndex = cellIndexMap.get(key)!;
-            row[colIndex] = 1;
-          }
+      const probabilities = solveChain(chain);
+
+      // Update cell probabilities. NaN when a wrong flag leaves no possible layout:
+      // the tile then shows no hint, where undefined would show it as safe
+      chain.forEach(nt => {
+        nt.coveredNeighbors.forEach(cell => {
+          cell.mineProbability = probabilities?.get(cell) ?? NaN;
         });
-        A.push(row);
-        b.push(nt.minesLeft);
-      });
-
-      // Solve for probabilities (handles 0% and 100% cases correctly via enumeration)
-      if (cellList.length === 0) continue;
-      const probabilities = solveMinesweeperProbabilities(A, b);
-
-      // Update cell probabilities
-      cellList.forEach((cell, index) => {
-        cell.mineProbability = probabilities[index];
       });
     }
 
@@ -772,12 +576,20 @@ export const useMinesweeper = (rows: number, cols: number, mines: number) => {
     // }
   }
 
-  const flagCell = (cell: CellType) => {
+  // no more moves after a win or loss, so the winning flag can't be taken back
+  const isOver = gameState === "won" || gameState === "lost";
+
+  const flagCell = (cell: CellType, newBoard: CellType[][]) => {
     cell.isFlagged = !cell.isFlagged;
-    setRemainingMines((prev) => prev + (cell.isFlagged ? -1 : 1));
+
+    // the last flag can be the winning move
+    if (gameState === "playing" && checkWin(newBoard)) {
+      setGameState("won");
+    }
   };  
 
   const clickCell = (x: number, y: number) => {
+    if (isOver) return;
 
     const newBoard = board.map(row => row.map(cell => ({ ...cell })));
     const cell = newBoard[y][x];
@@ -786,7 +598,7 @@ export const useMinesweeper = (rows: number, cols: number, mines: number) => {
       // not revealed
       if (!cell.isRevealed) {
         // flag it
-        flagCell(cell);
+        flagCell(cell, newBoard);
 
         // dont start the game with a flag
         if (gameState == "starting") {
@@ -799,8 +611,11 @@ export const useMinesweeper = (rows: number, cols: number, mines: number) => {
         chordCell(x, y, newBoard);
       }
     } else {
-      if (gameState == "starting") firstClick(x, y, newBoard);
-      if (gameState !== "starting" && gameState !== "playing") return;
+      if (gameState == "starting") {
+        // a flagged tile won't open, so it can't be the first click
+        if (cell.isFlagged) return;
+        firstClick(x, y, newBoard);
+      }
       revealCell(x, y, newBoard);
     }
 
@@ -810,7 +625,8 @@ export const useMinesweeper = (rows: number, cols: number, mines: number) => {
   };  
 
   const rightClickCell = (x: number, y: number) => {
-    
+    if (isOver) return;
+
     const newBoard = board.map(row => row.map(cell => ({ ...cell })));
     const cell = newBoard[y][x];
 
@@ -818,7 +634,7 @@ export const useMinesweeper = (rows: number, cols: number, mines: number) => {
       // not revealed
       if (!cell.isRevealed) {
         // flag it
-        flagCell(cell);
+        flagCell(cell, newBoard);
 
         // dont start the game with a flag
         if (gameState == "starting") {
@@ -828,8 +644,11 @@ export const useMinesweeper = (rows: number, cols: number, mines: number) => {
         }
       }
     } else {
-      if (gameState == "starting") firstClick(x, y, newBoard);
-      if (gameState !== "starting" && gameState !== "playing") return;
+      if (gameState == "starting") {
+        // a flagged tile won't open, so it can't be the first click
+        if (cell.isFlagged) return;
+        firstClick(x, y, newBoard);
+      }
       revealCell(x, y, newBoard);
     }
 

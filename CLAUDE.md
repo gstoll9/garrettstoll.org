@@ -28,6 +28,8 @@ There is no test suite in this repo (no Jest/Vitest/Playwright config, no `*.tes
 
 `npm run lint` uses ESLint 9's flat config (`eslint.config.mjs`), which bridges `eslint-config-next`'s legacy `next/core-web-vitals`/`next/typescript` presets via `FlatCompat` (the old `.eslintrc.json` was removed as redundant). It also reuses `.gitignore` via `@eslint/compat`'s `includeIgnoreFile` so it doesn't lint `.next/` build output or `next-env.d.ts` — without that, plain `eslint .` (unlike the `next lint` CLI) has no built-in awareness of Next's build artifacts. The codebase is currently lint-clean; `npm run build`'s lint step is not suppressed, so new errors will fail the build.
 
+`package.json`'s `overrides` keep patched copies of two packages whose parents pin vulnerable ones: `postcss` under `next`, and `katex` under `react-katex`. After changing dependencies, check the lockfile with `npx npm@10 ci --dry-run --os=linux --cpu=x64`: npm 11 can drop the `@emnapi/*` entries that npm 10 insists on.
+
 There is also a `flask-app/` directory — it's the unmodified Flask quickstart boilerplate (`"Welcome to the Flask App!"`), not wired into the Next.js app or any page. Don't assume it backs any feature.
 
 ## Architecture

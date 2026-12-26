@@ -31,6 +31,42 @@ export function clampState(n: number, l: number, m: number): QuantumState {
   return { n: cn, l: cl, m: cm + 0 };
 }
 
+// ── Several m at once ────────────────────────────────────────────────────────
+
+// One subshell with any of its m values drawn together. `m` is the one picked last, which the
+// equations and plots describe; `ms` always contains it and is sorted.
+export type Selection = QuantumState & { ms: number[] };
+
+export const selectOne = (n: number, l: number, m: number): Selection => {
+  const state = clampState(n, l, m);
+  return { ...state, ms: [state.m] };
+};
+
+// Move to another subshell, keeping the m values that still exist there.
+export function moveSelection({ m, ms }: Selection, n: number, l: number): Selection {
+  const state = clampState(n, l, m);
+  const kept = ms.filter(v => Math.abs(v) <= state.l);
+  if (kept.length === 0) return { ...state, ms: [state.m] };
+  const nearest = kept.reduce((a, b) => (Math.abs(b - m) < Math.abs(a - m) ? b : a));
+  return { ...state, m: nearest, ms: kept };
+}
+
+// Add or remove one m. The last one can't be removed.
+export function toggleM(selection: Selection, m: number): Selection {
+  const { ms } = selection;
+  if (!ms.includes(m)) return { ...selection, m, ms: [...ms, m].sort((a, b) => a - b) };
+  if (ms.length === 1) return selection;
+  const kept = ms.filter(v => v !== m);
+  return moveSelection({ ...selection, ms: kept }, selection.n, selection.l);
+}
+
+// The m values that need a surface of their own. In the complex basis |ψ|² is the same for +m and
+// −m, so a pair shares one: that of `preferred` if it is in the pair, else of +m.
+export function distinctSurfaces(ms: number[], basis: Basis, preferred: number): number[] {
+  if (basis === 'real') return ms;
+  return ms.filter(m => m === 0 || !ms.includes(-m) || (Math.abs(m) === Math.abs(preferred) ? m === preferred : m > 0));
+}
+
 // ── Special functions ────────────────────────────────────────────────────────
 
 function laguerre(p: number, q: number, x: number): number {
@@ -232,9 +268,12 @@ export function realSubscript(l: number, m: number): string | null {
 // e.g. 3d_{+1} (complex) or 3d_{xz} (real); s orbitals carry no subscript.
 export function orbitalLatex({ n, l, m }: QuantumState, basis: Basis): string {
   const base = `${n}\\mathrm{${orbitalLetter(l)}}`;
-  if (l === 0) return base;
-  return basis === 'complex' ? `${base}_{${signed(m)}}` : `${base}_{${realSubscript(l, m)}}`;
+  return l === 0 ? base : `${base}_{${subscriptLatex(l, m, basis)}}`;
 }
+
+// What tells the orbitals of one subshell apart: +1 (complex) or xz (real).
+export const subscriptLatex = (l: number, m: number, basis: Basis): string =>
+  (basis === 'complex' ? signed(m) : realSubscript(l, m) ?? '');
 
 const SUPERSCRIPTS: Record<string, string> = { '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' };
 

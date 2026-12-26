@@ -12,7 +12,7 @@ import StandardLayout from '@/layouts/standardLayout';
 import { useState } from 'react';
 import { getElement } from './data/elements';
 import { effectiveNuclearCharge, outermostSubshell } from './utils/slater';
-import { clampState, type Basis, type QuantumState } from './utils/hydrogenic';
+import { selectOne, type Basis, type Selection } from './utils/hydrogenic';
 
 const ElectronCloud = dynamic(() => import('./components/ElectronCloud'), {
   ssr: false,
@@ -33,9 +33,10 @@ const MOBILE_QUERY = '(max-width: 768px)';
 export default function Home() {
   const [activeTab, setActiveTab] = useState<Tab>('wave');
   const [mathOpen, setMathOpen] = useState<boolean | null>(null);
-  const [state, setState] = useState<QuantumState>({ n: 3, l: 2, m: 0 });
+  // `state.m` is the orbital the equations and plots describe; `state.ms` is everything drawn in 3D.
+  const [state, setState] = useState<Selection>(() => selectOne(3, 2, 0));
   const [basis, setBasis] = useState<Basis>('complex');
-  const [view, setView] = useState<CloudView>({ probability: 0.9, cutaway: null, compare: false, phase: true });
+  const [view, setView] = useState<CloudView>({ probability: 0.9, cutaway: null, compare: false, phase: null });
   const [selectedZ, setSelectedZ] = useState(1);
   const [tableOpen, setTableOpen] = useState(false);
 
@@ -43,14 +44,12 @@ export default function Home() {
   // Each subshell of a many-electron atom is drawn as a hydrogenic orbital with this charge.
   const zEff = effectiveNuclearCharge(selectedZ, element.configuration, state.n, state.l);
 
-  const handleStateChange = (next: QuantumState) => setState(clampState(next.n, next.l, next.m));
-
   const handleElementSelect = (Z: number) => {
     setSelectedZ(Z);
     // Default to the new element's outermost (valence) subshell — the most illustrative
     // orbital to land on when switching elements.
     const outer = outermostSubshell(getElement(Z)!.configuration);
-    setState({ n: outer.n, l: outer.l, m: 0 });
+    setState(selectOne(outer.n, outer.l, 0));
     // Whether the pick changed the element or just re-confirmed the current one,
     // the table's job is done — collapse it back down.
     setTableOpen(false);
@@ -136,8 +135,8 @@ export default function Home() {
             ? (
               <div className="waveLayout">
                 <OrbitalControls
-                  state={state}
-                  onStateChange={handleStateChange}
+                  selection={state}
+                  onSelectionChange={setState}
                   basis={basis}
                   onBasisChange={setBasis}
                   view={view}
@@ -147,7 +146,14 @@ export default function Home() {
                 />
                 <div className="waveVizStack">
                   <div className="waveCloudPanel">
-                    <ElectronCloud state={state} basis={basis} view={view} element={element} zEff={zEff} />
+                    <ElectronCloud
+                      selection={state}
+                      onPrimary={m => setState(s => ({ ...s, m }))}
+                      basis={basis}
+                      view={view}
+                      element={element}
+                      zEff={zEff}
+                    />
                   </div>
                   <div className="wavePlotsPanel">
                     <WaveStatePlots state={state} basis={basis} Z={zEff} isHydrogen={selectedZ === 1} />

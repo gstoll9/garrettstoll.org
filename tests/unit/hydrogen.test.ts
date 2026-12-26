@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_N, clampState, orbitalLatex, orbitalText, phiFunction, radialFunction, radialMoments, radialNodes, radialQuantile,
-  thetaFunction, thetaNodes, wavefunction, type Basis,
+  MAX_N, clampState, distinctSurfaces, moveSelection, orbitalLatex, orbitalText, phiFunction, radialFunction, radialMoments, radialNodes, radialQuantile,
+  selectOne, thetaFunction, thetaNodes, toggleM, wavefunction, type Basis,
 } from '@/app/hydrogen/utils/hydrogenic';
-import { buildOrbitalSlice, buildOrbitalSurface, cutawayWedge, densityThreshold } from '@/app/hydrogen/utils/orbitalMesh';
+import { buildOrbitalSurface, cutawayWedge, densityThreshold } from '@/app/hydrogen/utils/orbitalMesh';
 import katex from 'katex';
 import { angularLatex, exactAngular, exactRadial, radialLatex, wavefunctionLatex } from '@/app/hydrogen/utils/exactLatex';
 import {
@@ -201,13 +201,88 @@ describe('orbital surfaces', () => {
 
   it('cuts through lobes, never along a nodal plane', () => {
     for (const basis of BASES) for (const m of [-5, -3, -2, -1, 0, 1, 2, 3, 4, 7]) {
-      const [a, b] = cutawayWedge(m, basis, 0.7);
+      const [a, b] = cutawayWedge([m], basis, 0.7);
       for (const phi of [a, b]) expect(Math.abs(phiFunction(m, basis).value(phi))).toBeCloseTo(1, 9);
       expect(b - a).toBeGreaterThan(0.9);
       expect(b - a).toBeLessThanOrEqual(Math.PI + 1e-9);
     }
-    const slice = buildOrbitalSlice({ n: 3, l: 1, m: 0 }, 'complex', 0, 20);
-    expect(slice.positions.every(Number.isFinite)).toBe(true);
+  });
+
+  it('cuts several orbitals with one wedge, each through the middle of a lobe or not at all', () => {
+    for (const ms of [[-1, 0, 1], [-2, -1, 0, 1, 2], [1, -2], [-4, -2], range(19).map(i => i - 9)]) {
+      const [a, b] = cutawayWedge(ms, 'real', 0.75);
+      expect(b - a).toBeGreaterThan(0.7);
+      expect(b - a).toBeLessThanOrEqual(Math.PI / 2 + 1e-9);
+      expect(a).toBeLessThan(0.75); // the opening includes the direction it should face
+      expect(b).toBeGreaterThan(0.75);
+      let cut = 0;
+      for (const m of ms) for (const phi of [a, b]) {
+        const f = Math.abs(phiFunction(m, 'real').value(phi));
+        expect(Math.min(f, 1 - f), `m=${m}`).toBeLessThan(1e-9);
+        cut += f;
+      }
+      expect(cut).toBeGreaterThan(0.99);
+    }
+  });
+
+  // [state, basis, the m values the wedge is chosen for]
+  const cuts: [number, number, number, Basis, number[]][] = [
+    [3, 2, 0, 'complex', [0]], [2, 1, 0, 'complex', [0]], [MAX_N, 0, 0, 'complex', [0]], [MAX_N, 4, 2, 'complex', [2]],
+    [2, 1, 1, 'real', [-1, 0, 1]], [2, 1, 0, 'real', [-1, 0, 1]], [5, 3, -3, 'real', [-3]], [MAX_N, 9, 8, 'real', [8, -7]],
+  ];
+  it.each(cuts)('closes a cut exactly at the surface: n=%i l=%i m=%i %s, wedge for %j', (n, l, m, basis, ms) => {
+    const iso = densityThreshold({ n, l, m }, basis, 0.9);
+    const [from, to] = cutawayWedge(ms, basis, 0.75);
+    const { positions, indices, caps } = buildOrbitalSurface({ n, l, m }, basis, iso, [to, from + 2 * Math.PI]);
+    expect(caps.indices.length).toBeGreaterThan(300);
+    // nothing is drawn beyond the surface
+    expect(Math.min(...caps.amplitude.map(Math.abs)) ** 2 / iso).toBeGreaterThan(1 - 1e-5);
+
+    // surface and caps together are watertight, matching vertices by position
+    const ids = new Map<string, number>();
+    const idOf = (p: Float32Array, v: number) => {
+      const key = [0, 1, 2].map(i => Math.round(p[3 * v + i] * 2e4)).join();
+      return ids.get(key) ?? (ids.set(key, ids.size), ids.size - 1);
+    };
+    const edges = new Map<string, number>();
+    for (const [p, index] of [[positions, indices], [caps.positions, caps.indices]] as const) {
+      for (let t = 0; t < index.length; t += 3) {
+        const tri = [0, 1, 2].map(i => idOf(p, index[t + i]));
+        if (new Set(tri).size < 3) continue;
+        tri.forEach((a, i) => {
+          const b = tri[(i + 1) % 3];
+          const key = a < b ? `${a},${b}` : `${b},${a}`;
+          edges.set(key, (edges.get(key) ?? 0) + 1);
+        });
+      }
+    }
+    expect([...edges.values()].filter(count => count % 2 !== 0)).toHaveLength(0);
+  });
+});
+
+describe('selecting several m', () => {
+  it('toggles, keeps at least one, and follows the last one picked', () => {
+    let s = selectOne(3, 2, 0);
+    s = toggleM(s, 0);
+    expect(s).toEqual({ n: 3, l: 2, m: 0, ms: [0] });
+    s = toggleM(toggleM(s, 2), -1);
+    expect(s).toEqual({ n: 3, l: 2, m: -1, ms: [-1, 0, 2] });
+    expect(toggleM(s, 0)).toEqual({ n: 3, l: 2, m: -1, ms: [-1, 2] });
+    expect(toggleM(s, -1)).toEqual({ n: 3, l: 2, m: 0, ms: [0, 2] });
+  });
+
+  it('keeps the m values that exist in the next subshell', () => {
+    const s = { n: 4, l: 3, m: 3, ms: [-1, 0, 3] };
+    expect(moveSelection(s, 7, 3)).toEqual({ ...s, n: 7 });
+    expect(moveSelection(s, 4, 1)).toEqual({ n: 4, l: 1, m: 0, ms: [-1, 0] });
+    expect(moveSelection(s, 2, 3)).toEqual({ n: 2, l: 1, m: 0, ms: [-1, 0] });
+    expect(moveSelection({ ...s, m: -3, ms: [-3, 3] }, 4, 2)).toEqual({ n: 4, l: 2, m: -2, ms: [-2] });
+  });
+
+  it('draws ±m once in the complex basis, where their |ψ|² is the same', () => {
+    expect(distinctSurfaces([-2, -1, 0, 1], 'complex', 0)).toEqual([-2, 0, 1]);
+    expect(distinctSurfaces([-1, 0, 1], 'complex', -1)).toEqual([-1, 0]);
+    expect(distinctSurfaces([-1, 0, 1], 'real', -1)).toEqual([-1, 0, 1]);
   });
 });
 

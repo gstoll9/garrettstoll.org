@@ -610,6 +610,55 @@
   color: #a9b8d3;
 }
 
+.orbitalMeta i,
+.orbitalChips i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 0.35rem;
+  border-radius: 3px;
+}
+
+/* One chip per m drawn; the label itself lets drags through to the 3D view. */
+.orbitalChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 17rem;
+  margin-top: 0.3rem;
+}
+
+.orbitalChips button {
+  min-height: 24px;
+  padding: 0 0.5rem;
+  border: 1px solid rgba(173, 201, 255, 0.25);
+  border-radius: 6px;
+  background: rgba(8, 14, 26, 0.72);
+  color: #dce7ff;
+  font-size: 0.8rem;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.orbitalChips button:hover {
+  border-color: rgba(173, 201, 255, 0.7);
+}
+
+.orbitalChips button[aria-pressed="true"] {
+  border-color: #fff;
+  background: rgba(145, 182, 255, 0.28);
+}
+
+.hydrogenPage .srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .axisLabel {
   color: #a9bbdd;
   font-size: 13px;
@@ -761,6 +810,22 @@
   border-color: #91b6ff;
   color: #04070d;
   font-weight: 600;
+}
+
+/* Of several selected m, the one the equations and plots describe. */
+.qnGrid button.primary {
+  box-shadow: inset 0 0 0 2px #04070d, 0 0 0 1px #fff;
+}
+
+.linkButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #a9c6ff;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 
 .qnGrid button:disabled {
@@ -1356,6 +1421,16 @@
 
   .orbitalName {
     font-size: 1.45rem;
+  }
+
+  .orbitalChips {
+    max-width: none;
+    margin-top: 1.1rem; /* clears the collapsed controls button */
+    justify-content: flex-end;
+  }
+
+  .orbitalChips button {
+    min-height: 28px;
   }
 
   .orbitalKet {

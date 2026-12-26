@@ -93,6 +93,15 @@ export type OrbitalSurface = {
   normals: Float32Array;
   phases: Float32Array;    // arg ψ at each vertex, radians in (−π, π]
   indices: Uint32Array;
+  // The flat faces that close the solid where a wedge was cut out; empty without a cut.
+  caps: OrbitalCaps;
+};
+
+export type OrbitalCaps = {
+  positions: Float32Array;
+  amplitude: Float32Array; // signed RΘΦ at each vertex, never below the surface's own level
+  azimuths: Float32Array;  // φ of the face each vertex belongs to
+  indices: Uint32Array;
 };
 
 const wrapPhase = (p: number) => {
@@ -132,8 +141,9 @@ const EDGES = [
   [2, 0, 0, 0], [2, 1, 0, 0], [2, 1, 1, 0], [2, 0, 1, 0],
 ];
 
-// The surface |ψ|² = iso. `phiRange` limits it to a wedge of azimuth (for the cutaway view);
-// by default it is closed all the way round.
+// The surface |ψ|² = iso. `phiRange` limits it to a wedge of azimuth (for the cutaway view), and
+// `caps` then closes it: the caps reuse the surface's own rim vertices, so the two meet exactly
+// and nothing is drawn beyond the surface. By default it is closed all the way round.
 export function buildOrbitalSurface(
   state: QuantumState, basis: Basis, iso: number, phiRange?: [number, number],
 ): OrbitalSurface {
@@ -162,6 +172,10 @@ export function buildOrbitalSurface(
   const normals: number[] = [];
   const phases: number[] = [];
   const indices: number[] = [];
+  const capPositions: number[] = [];
+  const capAmplitude: number[] = [];
+  const capAzimuths: number[] = [];
+  const capIndices: number[] = [];
   const vertexOf = new Int32Array(3 * (nr + 1) * (nt + 1) * (np + 1));
   const corner = new Float64Array(8);
   const ids = new Int32Array(12);
@@ -246,6 +260,47 @@ export function buildOrbitalSurface(
         }
       }
     }
+
+    // Marching squares over the two end planes. A cell never has only two opposite corners
+    // inside (the amplitude is a product of a function of r and one of θ), so each cell gives
+    // one convex polygon.
+    if (!closed) for (const k of [0, np]) {
+      const phi = phiAt(k);
+      const cornerIds = new Map<number, number>();
+      const rimIds = new Map<number, number>();
+      const add = (ids: Map<number, number>, key: number, x: number, y: number, z: number, amplitude: number) => {
+        const known = ids.get(key);
+        if (known !== undefined) return known;
+        capPositions.push(x, y, z);
+        capAmplitude.push(amplitude);
+        capAzimuths.push(phi);
+        ids.set(key, capAmplitude.length - 1);
+        return capAmplitude.length - 1;
+      };
+      for (let i = 0; i < nr; i++) {
+        for (let j = 0; j < nt; j++) {
+          const loop = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
+          // Edge e runs from corner e to corner e + 1; given as [axis, i, j] of its lower end.
+          const sides = [[0, i, j], [1, i + 1, j], [0, i, j + 1], [1, i, j]];
+          const inside = loop.map(([a, b]) => sign * rv[a] * tv[b] * pv[k] >= level);
+          if (!inside.includes(true)) continue;
+          const polygon: number[] = [];
+          loop.forEach(([a, b], e) => {
+            if (inside[e]) {
+              const r = rs[a], t = thetaAt(b);
+              polygon.push(add(cornerIds, a * (nt + 1) + b,
+                r * Math.sin(t) * Math.cos(phi), r * Math.sin(t) * Math.sin(phi), r * Math.cos(t), rv[a] * tv[b] * pv[k]));
+            }
+            if (inside[e] !== inside[(e + 1) % 4]) {
+              const [axis, ei, ej] = sides[e];
+              const v = vertex(axis, ei, ej, k);
+              polygon.push(add(rimIds, v, positions[3 * v], positions[3 * v + 1], positions[3 * v + 2], sign * level));
+            }
+          });
+          for (let q = 2; q < polygon.length; q++) capIndices.push(polygon[0], polygon[q - 1], polygon[q]);
+        }
+      }
+    }
   }
 
   return {
@@ -253,54 +308,31 @@ export function buildOrbitalSurface(
     normals: Float32Array.from(normals),
     phases: Float32Array.from(phases),
     indices: Uint32Array.from(indices),
+    caps: {
+      positions: Float32Array.from(capPositions),
+      amplitude: Float32Array.from(capAmplitude),
+      azimuths: Float32Array.from(capAzimuths),
+      indices: Uint32Array.from(capIndices),
+    },
   };
 }
 
-// The wedge of azimuth removed by the cutaway: its two faces lie where |Φ| is largest, so they
-// slice through lobes and never along a nodal plane, and it opens towards azimuth `facing`.
-export function cutawayWedge(m: number, basis: Basis, facing: number): [number, number] {
-  const am = Math.abs(m);
-  if (basis === 'complex' || am === 0) return [facing - Math.PI / 4, facing + Math.PI / 4];
-  const period = Math.PI / am;              // spacing of the maxima of |cos mφ| or |sin mφ|
+// The wedge of azimuth removed by the cutaway, opening towards azimuth `facing`. Everything in the
+// view is cut by the same one, so the faces of nested or overlapping orbitals line up. Its two
+// faces lie where |Φ| is largest, so they slice through lobes and never along a nodal plane.
+export function cutawayWedge(ms: number[], basis: Basis, facing: number): [number, number] {
+  const waves = basis === 'complex' ? [] : ms.filter(m => m !== 0);
+  if (waves.length === 0) return [facing - Math.PI / 4, facing + Math.PI / 4];
+  // At φ = 0 and π/2 every cos mφ and sin mφ is at a maximum or exactly zero, so each orbital is
+  // cut through the middle of a lobe or not at all. Only sines of even m vanish on both faces.
+  if (waves.length > 1 && waves.some(m => m > 0 || m % 2 !== 0)) {
+    const start = Math.round((facing - Math.PI / 4) / (Math.PI / 2)) * (Math.PI / 2);
+    return [start, start + Math.PI / 2];
+  }
+  const m = waves.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+  const period = Math.PI / Math.abs(m);     // spacing of the maxima of |cos mφ| or |sin mφ|
   const first = m > 0 ? 0 : period / 2;
   const width = Math.max(1, Math.round(Math.PI / 2 / period)) * period;
   const start = first + Math.round((facing - width / 2 - first) / period) * period;
   return [start, start + width];
-}
-
-export type OrbitalSlice = {
-  positions: Float32Array;
-  amplitude: Float32Array; // signed RΘΦ at each vertex
-  indices: Uint32Array;
-};
-
-// Half-plane at azimuth `phi`, out to `rMax`, carrying the exact amplitude at each vertex.
-export function buildOrbitalSlice({ n, l, m }: QuantumState, basis: Basis, phi: number, rMax: number): OrbitalSlice {
-  const R = radialFunction(n, l);
-  const T = thetaFunction(l, m, basis);
-  const F = phiFunction(m, basis).value(phi);
-  const nr = 90 + 26 * (n - l);
-  const nt = Math.max(120, 30 * (l - Math.abs(m) + 1));
-  const positions = new Float32Array(3 * (nr + 1) * (nt + 1));
-  const amplitude = new Float32Array((nr + 1) * (nt + 1));
-  const indices = new Uint32Array(6 * nr * nt);
-  const tv = Float64Array.from({ length: nt + 1 }, (_, j) => T.value((Math.PI * j) / nt));
-  let q = 0;
-  for (let i = 0; i <= nr; i++) {
-    const r = rMax * (i / nr) ** 1.5; // finer towards the nucleus, where shells are thinnest
-    const Rv = R.value(r) * F;
-    for (let j = 0; j <= nt; j++) {
-      const v = i * (nt + 1) + j;
-      const t = (Math.PI * j) / nt;
-      positions[3 * v] = r * Math.sin(t) * Math.cos(phi);
-      positions[3 * v + 1] = r * Math.sin(t) * Math.sin(phi);
-      positions[3 * v + 2] = r * Math.cos(t);
-      amplitude[v] = Rv * tv[j];
-      if (i < nr && j < nt) {
-        indices.set([v, v + nt + 1, v + 1, v + 1, v + nt + 1, v + nt + 2], q);
-        q += 6;
-      }
-    }
-  }
-  return { positions, amplitude, indices };
 }

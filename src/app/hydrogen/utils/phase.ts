@@ -23,3 +23,11 @@ export function phaseToRgb(phase: number): Rgb {
   const f = t - lo;
   return [0, 1, 2].map(i => (STOPS[lo][i] + (STOPS[lo + 1][i] - STOPS[lo][i]) * f) / 255) as Rgb;
 }
+
+// One color per orbital, for telling several m values apart when the phase isn't shown. Steps of the
+// golden angle keep neighbours distinct for all 19 of n = 10, ℓ = 9, and an orbital keeps its color
+// as others come and go. ±m share a surface in the complex basis, so they share a color too.
+export function orbitalColor(m: number, basis: 'complex' | 'real'): string {
+  const index = basis === 'complex' ? Math.abs(m) : m > 0 ? 2 * m - 1 : -2 * m;
+  return `hsl(${((214 + 137.508 * index) % 360).toFixed(1)}, 85%, 72%)`;
+}

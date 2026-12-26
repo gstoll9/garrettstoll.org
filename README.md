@@ -1,2 +1,2 @@
-# garrettstoll.info
-garrettstoll.info site
+# garrettstoll.org
+garrettstoll.org site

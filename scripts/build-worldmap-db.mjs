@@ -17,7 +17,7 @@ import { loadCountries } from './worldmap-geo.mjs';
 import { legislatureComposition } from './legislature-composition.mjs';
 
 const DB = path.resolve('public/worldmap/db');
-const UA = 'garrettstoll.info-worldmap/0.1 (https://github.com/gstoll9/garrettstoll.info)';
+const UA = 'garrettstoll.org-worldmap/0.1 (https://github.com/gstoll9/garrettstoll.org)';
 const only = process.argv[2];
 
 // ── CSV helpers ──────────────────────────────────────────────────────────────

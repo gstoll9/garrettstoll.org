@@ -195,7 +195,7 @@ async function check() {
   const results = await Promise.all(SOURCES.filter(s => s.url).map(async s => {
     try {
       const res = await fetch(s.url, { redirect: 'follow', signal: AbortSignal.timeout(20000),
-        headers: { 'User-Agent': 'garrettstoll.info-data-check/0.1 (https://github.com/gstoll9/garrettstoll.info)' } });
+        headers: { 'User-Agent': 'garrettstoll.org-data-check/0.1 (https://github.com/gstoll9/garrettstoll.org)' } });
       return [s, res.status];
     } catch (err) {
       return [s, err.name === 'TimeoutError' ? 'timeout' : err.message];

@@ -148,7 +148,7 @@
 }
 
 .energyLabel {
-  color: rgba(255, 255, 255, 0.32);
+  color: rgba(255, 255, 255, 0.62);
   font-size: 12px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -158,7 +158,7 @@
 }
 
 .energyNode.active .energyLabel {
-  color: rgba(255, 255, 255, 0.88);
+  color: #fff;
 }
 
 .energyNode:hover .energyDot {
@@ -167,7 +167,7 @@
 }
 
 .energyNode:hover .energyLabel {
-  color: rgba(255, 255, 255, 0.65);
+  color: rgba(255, 255, 255, 0.85);
 }
 
 /* ── Selected-element badge (opens/closes the periodic table below) ─────────── */
@@ -232,7 +232,7 @@
   border-top: 1px solid rgba(255, 255, 255, 0.07);
   border-radius: 28px 28px 0 0;
   background: linear-gradient(180deg, rgba(1, 4, 7, 0.2), rgba(1, 4, 7, 0.68));
-  --drawer-w: 500px;
+  --drawer-w: clamp(360px, 33vw, 500px);
 }
 
 /* ── Math drawer ──────────────────────────────────────────────────────────── */
@@ -284,46 +284,57 @@
   background: rgba(255, 255, 255, 0.1);
 }
 
-.mathDrawerInner h1 {
-  font-size: 1.05rem;
+/* Scoped under .hydrogenPage to outrank StandardLayout's `--card h1/h2` rules. */
+.hydrogenPage .mathDrawerInner h1 {
+  font-size: 1.35rem;
   font-weight: 600;
-  margin: 1.5rem 0 0.4rem;
-  color: #e8e8e8;
+  letter-spacing: -0.01em;
+  margin: 0.4rem 0 0.8rem;
+  color: #f3f6ff;
 }
 
-.mathDrawerInner h2 {
-  font-size: 0.78rem;
-  font-weight: 500;
-  margin: 1.2rem 0 0.3rem;
-  color: rgba(255, 255, 255, 0.6);
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
+.hydrogenPage .mathDrawerInner h2 {
+  font-size: 0.98rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  margin: 1.7rem 0 0.35rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid rgba(173, 201, 255, 0.14);
+  color: #b9d0ff;
 }
 
-.mathDrawerInner p {
-  font-size: 0.77rem;
-  line-height: 1.65;
-  color: rgba(255, 255, 255, 0.45);
-  margin: 0.3rem 0 0.7rem;
+.hydrogenPage .mathDrawerInner p {
+  font-size: 0.86rem;
+  line-height: 1.6;
+  color: #cdd7ea;
+  margin: 0.35rem 0 0.6rem;
 }
 
-/* Ensure math drawer text does not inherit global green text styles */
-.mathDrawerInner,
-.mathDrawerInner span,
-.mathDrawerInner li,
-.mathDrawerInner p,
-.mathDrawerInner h1,
-.mathDrawerInner h2,
-.mathDrawerInner h3,
-.mathDrawerInner h4,
-.mathDrawerInner h5,
-.mathDrawerInner h6 {
-  color: #eef3ffd5;
+.hydrogenPage .mathDrawerInner strong {
+  color: #f3f6ff;
 }
 
-.mathDrawerInner .katex,
-.mathDrawerInner .katex * {
-  color: #eef3ffd5 !important;
+.hydrogenPage .stateTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+
+.hydrogenPage .stateTable tr + tr {
+  border-top: 1px solid rgba(173, 201, 255, 0.09);
+}
+
+.hydrogenPage .stateTable th {
+  width: 34%;
+  padding: 0.38rem 0.6rem 0.38rem 0;
+  text-align: left;
+  font-weight: 400;
+  color: #9fb2d6;
+}
+
+.hydrogenPage .stateTable td {
+  padding: 0.38rem 0;
+  color: #eef3ff;
 }
 
 /* KaTeX in the narrow drawer */
@@ -331,11 +342,13 @@
   overflow-x: auto;
   overflow-y: hidden;
   padding-bottom: 2px;
-  margin: 0.5rem 0;
+  margin: 0.55rem 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(173, 201, 255, 0.3) transparent;
 }
 
 .mathDrawerInner .katex-display > .katex {
-  font-size: 0.83em;
+  font-size: 0.98em;
 }
 
 /* ── Math toggle handle ───────────────────────────────────────────────────── */
@@ -402,65 +415,73 @@
   box-sizing: border-box;
 }
 
+/* Controls get their own column, so nothing covers the orbital; phones overlay them. */
+.waveLayout {
+  position: relative;
+  height: 100%;
+  display: flex;
+  min-height: 0;
+}
+
 .waveVizStack {
+  flex: 1;
+  min-width: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
-  min-height: 0;
 }
 
 .waveCloudPanel {
   position: relative;
-  flex: 0 0 60%;
-  min-height: 260px;
+  flex: 1 1 58%;
+  min-height: 240px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .wavePlotsPanel {
-  flex: 1;
+  flex: 1 1 42%;
   min-height: 0;
   overflow: auto;
-  padding: 0.8rem;
-  background: linear-gradient(180deg, rgba(6, 10, 16, 0.62), rgba(4, 8, 13, 0.78));
+  padding: 0.7rem;
 }
 
 .wavePlotsGrid {
   height: 100%;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 0.7rem;
 }
 
 .wavePlotCard {
-  border: 1px solid rgba(173, 201, 255, 0.16);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(173, 201, 255, 0.14);
   border-radius: 12px;
-  background: linear-gradient(180deg, rgba(9, 14, 21, 0.68), rgba(4, 8, 13, 0.72));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  background: rgba(9, 14, 21, 0.68);
   padding: 0.55rem 0.65rem 0.4rem;
-  min-height: 0;
+  min-width: 0;
+  min-height: 210px;
 }
 
-.wavePlotHead h3 {
-  margin: 0;
-  font-size: 0.74rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: #dce7ff;
-}
-
-.wavePlotHead p {
-  margin: 0.16rem 0 0.35rem;
-  font-family: var(--font-mono), "SFMono-Regular", Menlo, monospace;
-  font-size: 0.69rem;
-  color: rgba(226, 234, 251, 0.72);
+.hydrogenPage .wavePlotHead p {
+  margin: 0.4rem 0 0.2rem;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: #b7c4dd;
 }
 
 .wavePlotSvg {
-  width: 100%;
-  height: calc(100% - 2rem);
-  min-height: 150px;
-  display: block;
+  flex: 1;
+  min-height: 0;
+  position: relative;
   overflow: hidden;
+}
+
+.wavePlotSvg > svg {
+  position: absolute;
+  inset: 0;
+  max-width: none;
+  touch-action: pan-y;
 }
 
 .waveGridLine {
@@ -477,18 +498,69 @@
   fill: none;
   stroke: #91b6ff;
   stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.waveDataArea {
+  fill: rgba(145, 182, 255, 0.16);
+}
+
+.waveBand {
+  fill: rgba(145, 182, 255, 0.1);
+}
+
+.waveLevel {
+  stroke: rgba(255, 138, 36, 0.35);
+  stroke-width: 1;
+}
+
+.waveLevel.active {
+  stroke: #ff9d4a;
+  stroke-width: 1.8;
+}
+
+.waveMarker {
+  stroke: rgba(224, 233, 252, 0.5);
+  stroke-dasharray: 3 4;
+}
+
+.waveMarker.mean {
+  stroke: #ff9d4a;
+  stroke-dasharray: none;
+  stroke-width: 1.4;
+}
+
+.waveMarkerLabel {
+  fill: #ffb980;
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: #0a0f17;
+  stroke-width: 4px;
+}
+
+.waveCrosshair {
+  stroke: rgba(255, 255, 255, 0.7);
+  stroke-width: 1;
+}
+
+.waveReadout {
+  fill: #fff;
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: #0a0f17;
+  stroke-width: 4px;
+  white-space: pre;
 }
 
 .waveTickText {
   fill: rgba(224, 233, 252, 0.72);
-  font-size: 10px;
-  font-family: var(--font-mono), "SFMono-Regular", Menlo, monospace;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .waveAxisLabel {
   fill: rgba(224, 233, 252, 0.85);
-  font-size: 11px;
-  font-family: var(--font-mono), "SFMono-Regular", Menlo, monospace;
+  font-size: 11.5px;
 }
 
 .hydrogenCloudRoot {
@@ -497,25 +569,95 @@
   position: relative;
 }
 
-.hydrogenCloudControls {
-  position: absolute;
-  top: 0.6rem;
-  left: 0.6rem;
-  z-index: 10;
-  max-width: 255px;
-  max-height: calc(100% - 1.2rem);
-  overflow-y: auto;
-  padding: 0.8rem;
-  border-radius: 12px;
-  background: linear-gradient(180deg, rgba(9, 14, 21, 0.88), rgba(4, 8, 13, 0.78));
-  border: 1px solid rgba(173, 201, 255, 0.14);
-  color: #eef2f8;
-  font-family: var(--font-mono), "SFMono-Regular", Menlo, monospace;
-  backdrop-filter: blur(8px);
-  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.34);
+/* The canvas is taken out of flow so a resize never waits on its own old size. */
+.hydrogenCloudRoot > div:last-child {
+  position: absolute !important;
+  inset: 0;
 }
 
-.hydrogenCloudControlsTitle {
+.hydrogenCloudLoading {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: #9fb2d6;
+  font-size: 0.86rem;
+}
+
+.orbitalLabel {
+  position: absolute;
+  top: 0.9rem;
+  left: 1.1rem;
+  z-index: 6;
+  pointer-events: none;
+  color: #f3f6ff;
+}
+
+.orbitalName {
+  font-size: 1.9rem;
+  line-height: 1.25;
+}
+
+.orbitalKet {
+  margin-top: 0.15rem;
+  font-size: 1.05rem;
+  color: #b9d0ff;
+}
+
+.orbitalMeta {
+  margin-top: 0.45rem;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: #a9b8d3;
+}
+
+.axisLabel {
+  color: #a9bbdd;
+  font-size: 13px;
+  font-style: italic;
+  font-family: KaTeX_Math, "Times New Roman", serif;
+}
+
+.scaleBar {
+  position: absolute;
+  right: 1.1rem;
+  bottom: 0.8rem;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  pointer-events: none;
+  font-size: 0.78rem;
+  color: #d5e0f5;
+}
+
+.scaleBar i {
+  height: 7px;
+  border: 1.5px solid #d5e0f5;
+  border-top: 0;
+}
+
+/* ── Orbital controls column ──────────────────────────────────────────────── */
+.orbitalControls {
+  flex: 0 0 250px;
+  height: 100%;
+  overflow-y: auto;
+  padding: 0.9rem 0.9rem 1.2rem 1.5rem;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  color: #dce7ff;
+  font-size: 0.82rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(173, 201, 255, 0.25) transparent;
+}
+
+.hydrogenPage .orbitalControlsHead {
+  margin: 0 0 0.9rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.orbitalControlsHead button {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -525,38 +667,421 @@
   border: 0;
   background: none;
   color: inherit;
-  font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.hydrogenCloudControlsToggle {
+.orbitalControlsChevron {
   font-size: 10px;
-  opacity: 0.6;
+  opacity: 0.65;
 }
 
 /* Expanded by default; .closed once collapsed (phones flip the default below). */
-.hydrogenCloudControlsToggle::before {
+.orbitalControlsChevron::before {
   content: '▲';
 }
 
-.hydrogenCloudControls.closed .hydrogenCloudControlsToggle::before {
+.orbitalControls.closed .orbitalControlsChevron::before {
   content: '▼';
 }
 
-.hydrogenCloudControls.closed .hydrogenCloudControlsBody {
+.orbitalControls.closed .orbitalControlsBody {
   display: none;
 }
 
-.hydrogenCloudControls.closed h3 {
-  margin-bottom: 0 !important;
+.orbitalControls.closed {
+  flex-basis: auto;
 }
 
-.hydrogenCloudControls span,
-.hydrogenCloudControls label,
-.hydrogenCloudControls h3,
-.hydrogenCloudControls div {
-  color: #e7ecf5;
+.qnGroup {
+  min-width: 0;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 0;
+}
+
+.qnGroup legend {
+  padding: 0;
+  margin-bottom: 0.35rem;
+  font-size: 0.92rem;
+}
+
+.qnGroup legend em {
+  margin-left: 0.25rem;
+  font-size: 0.78rem;
+  font-style: normal;
+  color: #a9b8d3;
+}
+
+.qnGrid {
+  display: grid;
+  gap: 4px;
+}
+
+.qnGrid5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.qnGrid7 {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.qnGrid button,
+.segmented button,
+.configRow button {
+  min-height: 28px;
+  padding: 0.15rem 0.2rem;
+  border: 1px solid rgba(173, 201, 255, 0.2);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  color: #dce7ff;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.qnGrid sub {
+  margin-left: 1px;
+  font-size: 0.65em;
+  opacity: 0.7;
+}
+
+.qnGrid button:hover:not(:disabled, [aria-pressed="true"]),
+.segmented button:hover:not([aria-pressed="true"]),
+.configRow button:hover:not([aria-pressed="true"]) {
+  border-color: rgba(173, 201, 255, 0.6);
+  background: rgba(145, 182, 255, 0.14);
+}
+
+.qnGrid button[aria-pressed="true"],
+.segmented button[aria-pressed="true"],
+.configRow button[aria-pressed="true"] {
+  background: #91b6ff;
+  border-color: #91b6ff;
+  color: #04070d;
+  font-weight: 600;
+}
+
+.qnGrid button:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.hydrogenPage button:focus-visible,
+.hydrogenPage input:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.segmented {
+  display: flex;
+  gap: 4px;
+}
+
+.segmented button {
+  flex: 1;
+  padding: 0.25rem 0.45rem;
+  white-space: nowrap;
+}
+
+.segmented .katex {
+  font-size: 1em;
+}
+
+.wavePlotHead .segmented button {
+  flex: 0 1 auto;
+  padding-inline: 0.65rem;
+}
+
+.textTabs {
+  margin-bottom: 1.1rem;
+}
+
+.textTabs button {
+  min-height: 34px;
+}
+
+.hydrogenPage .controlNote {
+  margin: 0.4rem 0 0;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: #a9b8d3;
+}
+
+.rangeLabel {
+  display: flex;
+  justify-content: space-between;
+}
+
+.orbitalControls input[type="range"] {
+  width: 100%;
+  margin: 0.35rem 0 0.5rem;
+  accent-color: #91b6ff;
+}
+
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.22rem 0;
+  cursor: pointer;
+}
+
+.checkRow input {
+  accent-color: #91b6ff;
+}
+
+.checkRow.disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.phaseLegend,
+.signLegend {
+  margin-top: 0.4rem;
+  font-size: 0.76rem;
+  color: #a9b8d3;
+}
+
+.phaseBar {
+  height: 10px;
+  border-radius: 4px;
+}
+
+.phaseTicks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.signLegend {
+  display: flex;
+  gap: 1rem;
+}
+
+.signLegend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.signLegend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.energyBlock {
+  margin-bottom: 0;
+  padding-top: 0.9rem;
+  border-top: 1px solid rgba(173, 201, 255, 0.14);
+}
+
+.energyBlock dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.3rem 0.6rem;
+  margin: 0;
+}
+
+.energyBlock dt {
+  color: #a9b8d3;
+}
+
+.energyBlock dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.energyBlock dd small {
+  display: block;
+  color: #a9b8d3;
+}
+
+.configRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 0.6rem;
+}
+
+.configRow button {
+  padding-inline: 0.45rem;
+}
+
+.configRow > span {
+  margin-left: 0.25rem;
+}
+
+/* ── Spectrum: selected transition ────────────────────────────────────────── */
+.transitionPanel {
+  margin-top: 0.9rem;
+  padding: 0.9rem 0.2rem 0.4rem;
+  border-top: 1px solid rgba(173, 201, 255, 0.14);
+  color: #dce7ff;
+}
+
+.hydrogenPage .transitionPanel h2 {
+  margin: 0 0 0.3rem;
+  font-size: 1.1rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.transitionPanel > p {
+  max-width: 72ch;
+  margin: 0 0 1rem;
+  font-size: 0.86rem;
+  color: #cdd7ea;
+}
+
+.transitionGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 1rem 1.6rem;
+  align-items: start;
+}
+
+.levelDiagram {
+  grid-row: span 2;
+  width: 100%;
+  height: auto;
+}
+
+.levelLetter {
+  fill: #dce7ff;
+  font-size: 13px;
+}
+
+.level {
+  stroke: rgba(173, 201, 255, 0.4);
+  stroke-width: 1.4;
+}
+
+.level.active {
+  stroke: #dce7ff;
+  stroke-width: 2.2;
+}
+
+.levelLimit {
+  stroke: rgba(173, 201, 255, 0.35);
+  stroke-dasharray: 3 4;
+}
+
+.levelEnergy {
+  fill: #93a5c8;
+  font-size: 10.5px;
+}
+
+.levelEnergy.active {
+  fill: #fff;
+}
+
+.levelArrow {
+  cursor: pointer;
+}
+
+.levelArrow .shaft {
+  stroke: #91b6ff;
+}
+
+.levelArrow path {
+  fill: #91b6ff;
+}
+
+.levelArrow.active .shaft {
+  stroke: #ff9d4a;
+}
+
+.levelArrow.active path {
+  fill: #ff9d4a;
+}
+
+.channelTableWrap {
+  overflow-x: auto;
+}
+
+.channelTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.channelTable th {
+  position: sticky;
+  top: 0;
+  background: #080b11;
+  font-weight: 500;
+  color: #a9b8d3;
+}
+
+.channelTable th,
+.channelTable td {
+  padding: 0.3rem 0.5rem;
+  text-align: right;
+  border-bottom: 1px solid rgba(173, 201, 255, 0.1);
+}
+
+.channelTable th:first-child,
+.channelTable td:first-child {
+  text-align: left;
+}
+
+.channelTable tr.active td {
+  background: rgba(255, 157, 74, 0.13);
+}
+
+.channelTable button {
+  padding: 0.1rem 0;
+  border: 0;
+  background: none;
+  color: #dce7ff;
+  cursor: pointer;
+}
+
+.channelTable tr.active button {
+  color: #ffb980;
+  font-weight: 600;
+}
+
+.slicePair {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  color: #a9b8d3;
+}
+
+.sliceCard {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 200px;
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.sliceCard img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  background: #000;
+}
+
+.sliceCard figcaption {
+  margin-top: 0.35rem;
+  text-align: center;
+}
+
+.sliceCard strong {
+  color: #fff;
+}
+
+.sliceCard small {
+  display: block;
 }
 
 /* ── Periodic table selector ──────────────────────────────────────────────── */
@@ -659,15 +1184,12 @@
     padding: 1rem 1rem 2rem;
   }
 
-  .hydrogenCloudControls {
-    max-width: 220px;
-    max-height: calc(100% - 1rem);
-    padding: 0.65rem;
+  .wavePlotsGrid {
+    height: auto;
   }
 
-  .waveCloudPanel {
-    flex-basis: 55%;
-    min-height: 220px;
+  .transitionGrid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .wavePlotsGrid {
@@ -761,20 +1283,17 @@
     color: rgba(255, 255, 255, 0.6);
   }
 
+  /* Closed, the tab would cover the plots and controls; the ∑ button in the nav opens the drawer. */
   .mathToggle:not(.open) {
-    left: 0;
-  }
-
-  .mathToggle:not(.open)::before {
-    content: '›';
+    display: none;
   }
 
   .mathDrawerInner .katex-display > .katex {
-    font-size: 0.78em;
+    font-size: 0.92em;
   }
 
   .waveCloudPanel {
-    flex-basis: 58%;
+    flex: 0 0 58%;
     min-height: 0;
   }
 
@@ -782,36 +1301,65 @@
     padding: 0.6rem;
   }
 
-  .wavePlotsGrid {
-    height: auto;
+  .wavePlotCard {
+    min-height: 250px;
   }
 
-  .wavePlotSvg {
-    height: 170px;
-  }
-
-  /* Cloud controls collapse to their title line; tap it to expand. */
-  .hydrogenCloudControls {
+  /* The controls float over the view and start collapsed to their title line. */
+  .orbitalControls {
+    position: absolute;
     top: 0.5rem;
     left: 0.5rem;
-    max-width: min(230px, calc(100% - 1rem));
-    padding: 0.5rem 0.65rem;
+    z-index: 10;
+    width: min(270px, calc(100% - 1rem));
+    height: auto;
+    max-height: calc(100% - 1rem);
+    padding: 0.6rem 0.75rem;
+    border: 1px solid rgba(173, 201, 255, 0.2);
+    border-radius: 12px;
+    background: rgba(7, 11, 18, 0.95);
   }
 
-  .hydrogenCloudControls:not(.open) .hydrogenCloudControlsToggle::before {
+  .orbitalControls:not(.open) {
+    width: auto;
+  }
+
+  .orbitalControls:not(.open) .orbitalControlsChevron::before {
     content: '▼';
   }
 
-  .hydrogenCloudControls:not(.open) .hydrogenCloudControlsBody {
+  .orbitalControls:not(.open) .orbitalControlsBody {
     display: none;
   }
 
-  .hydrogenCloudControls:not(.open) h3 {
-    margin-bottom: 0 !important;
+  .hydrogenPage .orbitalControls:not(.open) .orbitalControlsHead {
+    margin-bottom: 0;
   }
 
-  .hydrogenCloudControls input[type="range"] {
-    height: 24px;
+  .qnGrid button,
+  .segmented button {
+    min-height: 34px;
+  }
+
+  .orbitalLabel {
+    inset: 0.6rem 0.8rem;
+    text-align: right;
+  }
+
+  /* Bottom left, across from the scale bar: at the top it would sit on the orbital. */
+  .orbitalMeta {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    text-align: left;
+  }
+
+  .orbitalName {
+    font-size: 1.45rem;
+  }
+
+  .orbitalKet {
+    font-size: 0.92rem;
   }
 
   .hydrogenSpectrumPane {

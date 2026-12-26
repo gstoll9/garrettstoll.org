@@ -1,28 +1,21 @@
 "use client"
 import { useEffect, useRef, useState, useMemo, useCallback, Fragment } from 'react';
-import { wavefunction } from '../utils/hydrogenCloud';
+import { C_M_PER_S } from '../utils/constants';
+import { photonEnergyEV, rydbergWavelengthNm, vacuumToAirNm } from '../utils/transitions';
 import { nistLines, type IonStage, type NistTerm } from '../data/nistSpectralLines';
 import { getElement } from '../data/elements';
+import TransitionPanel from './TransitionPanel';
 
-// ── Physical constants ─────────────────────────────────────────────────────────
-const C_NM_S   = 2.998e17;   // speed of light in nm/s
-const HC_EV_NM = 1239.8;     // hc in eV·nm
-const RH       = 1.097373e-2; // Rydberg constant in nm⁻¹
+// Highest upper level drawn for hydrogen's series.
+const N2_MAX = 15;
+const EV_PER_CM1 = photonEnergyEV(1e7);
 
-// Z^2-scaled Rydberg formula: exact for a hydrogen-like (single-electron) ion of nuclear
-// charge Z, only an approximation for a real multi-electron atom's outermost electron
-// (real multi-electron spectra depend on l too, via shielding — this reuses the same
-// closed-form the rest of this page uses for hydrogen, with Z_eff standing in for Z).
-function rydbergWl(n1: number, n2: number, Z: number = 1): number {
-  return 1 / (RH * Z * Z * (1 / (n1 * n1) - 1 / (n2 * n2)));
-}
-
+// Boundaries as in ISO 20473 for the infrared.
 function emRegion(nm: number): string {
-  if (nm < 380)   return 'Ultraviolet (UV)';
-  if (nm <= 750)  return 'Visible light';
-  if (nm <= 1400) return 'Near-IR (NIR)';
-  if (nm <= 3000) return 'Mid-IR (MIR)';
-  return 'Far-IR (FIR)';
+  if (nm < 380)   return 'Ultraviolet';
+  if (nm <= 750)  return 'Visible';
+  if (nm <= 3000) return 'Near infrared';
+  return 'Mid infrared';
 }
 
 function wavelengthToHex(wavelength: number): string {
@@ -79,17 +72,18 @@ interface SpectralLine {
   labelColor: string;
 }
 
-function buildLines(Z: number): SpectralLine[] {
+// Vacuum wavelengths from the Rydberg formula with hydrogen's reduced mass.
+function buildLines(): SpectralLine[] {
   return SERIES_DEFS.flatMap(s =>
-    Array.from({ length: 8 }, (_, i) => {
+    Array.from({ length: N2_MAX - s.n1 }, (_, i) => {
       const n2 = s.n1 + 1 + i;
-      const wl = rydbergWl(s.n1, n2, Z);
+      const wl = rydbergWavelengthNm(s.n1, n2);
       return {
         n1: s.n1, n2,
         series: s.name,
         wavelength: wl,
-        frequency: C_NM_S / wl,
-        energy: HC_EV_NM / wl,
+        frequency: (C_M_PER_S * 1e9) / wl,
+        energy: photonEnergyEV(wl),
         emRegion: emRegion(wl),
         labelColor: s.labelColor,
       };
@@ -98,7 +92,7 @@ function buildLines(Z: number): SpectralLine[] {
 }
 
 // ── Real (NIST) lines for non-hydrogen elements ─────────────────────────────────
-// The Rydberg formula above is exact only for a genuine one-electron/hydrogenic system;
+// The Rydberg formula above only describes a one-electron system;
 // every other element here uses real measured lines instead (see data/nistSpectralLines.ts
 // for the full sourcing note). Grouped/colored by ionization stage (I = neutral, II = singly
 // ionized) rather than by hydrogen's named series, since that's the real physically
@@ -116,15 +110,20 @@ function buildRealLines(Z: number): SpectralLine[] {
   return (Object.keys(stages) as IonStage[]).flatMap(stage => {
     const rows = stages[stage];
     if (!rows) return [];
-    return rows.map(row => ({
-      series: `${symbol} ${stage}`,
-      wavelength: row.wavelengthNm,
-      frequency: C_NM_S / row.wavelengthNm,
-      energy: HC_EV_NM / row.wavelengthNm,
-      emRegion: emRegion(row.wavelengthNm),
-      labelColor: STAGE_COLORS[stage],
-      transition: { lower: row.lower, upper: row.upper, ref: row.ref, intensity: row.intensity },
-    }));
+    return rows.map(row => {
+      // The listed wavelength is measured in air above 200 nm, so the photon's energy and
+      // frequency come from the level difference instead.
+      const cm1 = row.upper.energyCm1 - row.lower.energyCm1;
+      return {
+        series: `${symbol} ${stage}`,
+        wavelength: row.wavelengthNm,
+        frequency: C_M_PER_S * 100 * cm1,
+        energy: EV_PER_CM1 * cm1,
+        emRegion: emRegion(row.wavelengthNm),
+        labelColor: STAGE_COLORS[stage],
+        transition: { lower: row.lower, upper: row.upper, ref: row.ref, intensity: row.intensity },
+      };
+    });
   });
 }
 
@@ -152,120 +151,22 @@ const NM_MIN_HYDROGEN = 80;
 const NM_MIN_REAL     = 15;
 const NM_MAX = 20000;
 
-const SLICE_SIZE = 184;
-
 function nmToX(nm: number, nmMin: number): number {
   const t = (Math.log(nm) - Math.log(nmMin)) / (Math.log(NM_MAX) - Math.log(nmMin));
   return MARGIN_L + t * PLOT_W;
 }
 
-function orbitalLetter(l: number): string {
-  return ['s', 'p', 'd', 'f', 'g'][l] ?? `l${l}`;
-}
+const GREEK = 'αβγδεζηθικλμνξο';
+const lineName = (line: SpectralLine) => `${line.series} ${GREEK[line.n2! - line.n1! - 1] ?? ''}`.trim();
 
-function phaseToRgb(phase: number): [number, number, number] {
-  const stops: [number, number, number][] = [
-    [0.106, 0.165, 0.541],
-    [0.533, 0.800, 0.933],
-    [0.902, 0.478, 0.000],
-    [0.988, 0.800, 0.604],
-    [0.106, 0.165, 0.541],
-  ];
-  if (!Number.isFinite(phase)) {
-    return stops[0];
-  }
-
-  const t = Math.max(0, Math.min(1, phase / (2 * Math.PI) + 0.5));
-  const scaled = t * (stops.length - 1);
-  const lo = Math.floor(scaled);
-  const hi = Math.min(lo + 1, stops.length - 1);
-  const frac = scaled - lo;
-  const a = stops[lo];
-  const b = stops[hi];
-  return [
-    a[0] + (b[0] - a[0]) * frac,
-    a[1] + (b[1] - a[1]) * frac,
-    a[2] + (b[2] - a[2]) * frac,
-  ];
-}
-
-function buildCrossSectionDataUrl(n: number, l: number, m: number, Z: number = 1, size = SLICE_SIZE): string {
-  if (typeof document === 'undefined') return '';
-
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
-
-  const image = ctx.createImageData(size, size);
-  const maxRadius = (n * n * 5) / Z;
-  const step = (2 * maxRadius) / (size - 1);
-
-  const probs = new Float32Array(size * size);
-  const phases = new Float32Array(size * size);
-  let maxProb = 1e-12;
-
-  for (let j = 0; j < size; j++) {
-    for (let i = 0; i < size; i++) {
-      const x = -maxRadius + i * step;
-      const z = maxRadius - j * step;
-      const r = Math.sqrt(x * x + z * z);
-      const idx = j * size + i;
-
-      if (r > maxRadius) {
-        probs[idx] = 0;
-        phases[idx] = 0;
-        continue;
-      }
-
-      const theta = r > 0 ? Math.acos(Math.max(-1, Math.min(1, z / r))) : 0;
-      const phi = Math.atan2(0, x);
-      const psi = wavefunction(r, theta, phi, n, l, m, Z);
-      const probRaw = psi.real * psi.real + psi.imag * psi.imag;
-      const prob = Number.isFinite(probRaw) ? probRaw : 0;
-      const phaseRaw = Math.atan2(psi.imag, psi.real);
-      const phase = Number.isFinite(phaseRaw) ? phaseRaw : 0;
-
-      probs[idx] = prob;
-      phases[idx] = phase;
-      if (prob > maxProb) maxProb = prob;
-    }
-  }
-
-  for (let idx = 0; idx < probs.length; idx++) {
-    const p = probs[idx];
-    const norm = Math.min(1, p / maxProb);
-    const intensity = Math.pow(norm, 0.34);
-    const [rC, gC, bC] = phaseToRgb(phases[idx]);
-
-    const px = idx * 4;
-    const alpha = intensity < 0.03 ? 0 : Math.round(intensity * 255);
-    image.data[px] = Math.round(rC * 255);
-    image.data[px + 1] = Math.round(gC * 255);
-    image.data[px + 2] = Math.round(bC * 255);
-    image.data[px + 3] = alpha;
-  }
-
-  ctx.fillStyle = '#06090f';
-  ctx.fillRect(0, 0, size, size);
-  ctx.putImageData(image, 0, 0);
-
-  // Nucleus marker
-  const c = size / 2;
-  ctx.beginPath();
-  ctx.arc(c, c, Math.max(2, size * 0.018), 0, 2 * Math.PI);
-  ctx.fillStyle = 'rgba(255, 84, 84, 0.9)';
-  ctx.fill();
-
-  return canvas.toDataURL('image/png');
-}
+const formatNm = (nm: number) => (nm < 1000 ? `${nm.toFixed(2)} nm` : `${(nm / 1000).toFixed(4)} μm`);
 
 // ── Canvas drawing (pure function, no hooks) ────────────────────────────────────
 function drawCanvas(
   canvas: HTMLCanvasElement,
   visible: SpectralLine[],
   hov: SpectralLine | null,
+  limits: { nm: number; color: string }[],
   nmMin: number,
   k: number
 ) {
@@ -295,7 +196,7 @@ function drawCanvas(
   ctx.fillRect(MARGIN_L, STRIP_TOP, PLOT_W, STRIP_H);
 
   // ── Region boundary lines ─────────────────────────────────────────────────
-  [380, 750, 1400, 3000].forEach(nm => {
+  [380, 750, 3000].forEach(nm => {
     const x = toX(nm);
     ctx.strokeStyle = 'rgba(255,255,255,0.15)';
     ctx.lineWidth = 0.7 * k;
@@ -310,13 +211,12 @@ function drawCanvas(
   const regionRanges: [number, number, string][] = [
     [nmMin, 380,   'UV'],
     [380,  750,   'Visible'],
-    [750,  1400,  'Near-IR'],
-    [1400, 3000,  'Mid-IR'],
-    [3000, 20000, 'Far-IR'],
+    [750,  3000,  'Near-IR'],
+    [3000, 20000, 'Mid-IR'],
   ];
-  ctx.font = `${9 * k}px Arial`;
+  ctx.font = `${11 * k}px system-ui, sans-serif`;
   ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(255,255,255,0.38)';
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
   let lastRegionRight = -Infinity;
   regionRanges.forEach(([nm0, nm1, label]) => {
     // Skip a label that would collide with its neighbour (narrow regions on small screens).
@@ -362,8 +262,8 @@ function drawCanvas(
     ctx.moveTo(x, tickY);
     ctx.lineTo(x, tickY + 5 * k);
     ctx.stroke();
-    ctx.fillStyle = color + 'BB';
-    ctx.font = `${8 * k}px Arial`;
+    ctx.fillStyle = color;
+    ctx.font = `${10 * k}px system-ui, sans-serif`;
     // Keep the label inside the canvas, and skip it (tick only) if it would overlap
     // the previous one -- common on narrow screens with every series shown.
     const w = ctx.measureText(label).width;
@@ -373,6 +273,19 @@ function drawCanvas(
     lastLabelRight = left + w;
     ctx.textAlign = 'left';
     ctx.fillText(label, left, labelY);
+  });
+
+  // ── Series limits (n₂ → ∞), where the lines pile up ───────────────────────
+  limits.forEach(({ nm, color }) => {
+    const x = toX(nm);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = k;
+    ctx.setLineDash([4 * k, 3 * k]);
+    ctx.beginPath();
+    ctx.moveTo(x, STRIP_TOP - 12);
+    ctx.lineTo(x, STRIP_TOP + STRIP_H);
+    ctx.stroke();
+    ctx.setLineDash([]);
   });
 
   // ── Spectral emission lines ───────────────────────────────────────────────
@@ -393,8 +306,7 @@ function drawCanvas(
     ctx.shadowBlur = 0;
   });
 
-  // ── Baseline ─────────────────────────────────────────────────────────────
-
+  
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -416,7 +328,7 @@ export default function HydrogenSpectrum({ Z = 1 }: HydrogenSpectrumProps) {
   const isHydrogen = Z === 1;
   const nmMin = isHydrogen ? NM_MIN_HYDROGEN : NM_MIN_REAL;
 
-  const allLines = useMemo(() => isHydrogen ? buildLines(Z) : buildRealLines(Z), [Z, isHydrogen]);
+  const allLines = useMemo(() => isHydrogen ? buildLines() : buildRealLines(Z), [Z, isHydrogen]);
 
   // Series buttons (hydrogen) / ionization-stage buttons (real elements) -- same
   // {name, labelColor} shape either way, so the filter UI and activeSeries logic below
@@ -434,7 +346,7 @@ export default function HydrogenSpectrum({ Z = 1 }: HydrogenSpectrumProps) {
     () => new Set(filterDefs.map(f => f.name))
   );
   const [n2Min, setN2Min] = useState(2);
-  const [n2Max, setN2Max] = useState(9);
+  const [n2Max, setN2Max] = useState(N2_MAX);
   const [hovered, setHovered] = useState<SpectralLine | null>(null);
   const [selectedLine, setSelectedLine] = useState<SpectralLine | null>(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
@@ -453,9 +365,15 @@ export default function HydrogenSpectrum({ Z = 1 }: HydrogenSpectrumProps) {
     [allLines, activeSeries, n2Min, n2Max, isHydrogen]
   );
 
+  const limits = useMemo(
+    () => (isHydrogen ? SERIES_DEFS.filter(s => activeSeries.has(s.name))
+      .map(s => ({ nm: rydbergWavelengthNm(s.n1), color: s.labelColor })) : []),
+    [isHydrogen, activeSeries]
+  );
+
   useEffect(() => {
-    if (canvasRef.current) drawCanvas(canvasRef.current, visibleLines, hovered, nmMin, k);
-  }, [visibleLines, hovered, nmMin, k]);
+    if (canvasRef.current) drawCanvas(canvasRef.current, visibleLines, hovered ?? selectedLine, limits, nmMin, k);
+  }, [visibleLines, hovered, selectedLine, limits, nmMin, k]);
 
   useEffect(() => {
     if (!visibleLines.length) {
@@ -463,7 +381,8 @@ export default function HydrogenSpectrum({ Z = 1 }: HydrogenSpectrumProps) {
       return;
     }
     if (!selectedLine || !visibleLines.includes(selectedLine)) {
-      setSelectedLine(visibleLines[0]);
+      // Hα is the line everyone knows; otherwise the first one shown.
+      setSelectedLine(visibleLines.find(l => l.n1 === 2 && l.n2 === 3) ?? visibleLines[0]);
     }
   }, [visibleLines, selectedLine]);
 
@@ -499,34 +418,6 @@ export default function HydrogenSpectrum({ Z = 1 }: HydrogenSpectrumProps) {
     if (closest) setSelectedLine(closest);
   }, [getClosestLine]);
 
-  const activeTransition = hovered ?? selectedLine;
-
-  // The transition-cloud cross-sections below are built from hydrogenic wavefunctions
-  // (n, l, m) -- meaningful for Z=1 (and the Z_eff approximation the rest of this page
-  // already uses for hydrogen-like single-electron behavior), but not for a real
-  // multi-electron transition's actual orbitals, so this only runs in hydrogen mode.
-  const upperState = useMemo(() => {
-    if (!isHydrogen || !activeTransition?.n2) return null;
-    const n = activeTransition.n2;
-    return { n, l: Math.min(1, n - 1), m: 0 };
-  }, [isHydrogen, activeTransition]);
-
-  const lowerState = useMemo(() => {
-    if (!isHydrogen || activeTransition?.n1 === undefined) return null;
-    const n = activeTransition.n1;
-    return { n, l: 0, m: 0 };
-  }, [isHydrogen, activeTransition]);
-
-  const upperSliceUrl = useMemo(() => {
-    if (!upperState) return '';
-    return buildCrossSectionDataUrl(upperState.n, upperState.l, upperState.m, Z);
-  }, [upperState, Z]);
-
-  const lowerSliceUrl = useMemo(() => {
-    if (!lowerState) return '';
-    return buildCrossSectionDataUrl(lowerState.n, lowerState.l, lowerState.m, Z);
-  }, [lowerState, Z]);
-
   const toggleSeries = (name: string) => {
     setActiveSeries(prev => {
       const next = new Set(prev);
@@ -540,20 +431,21 @@ export default function HydrogenSpectrum({ Z = 1 }: HydrogenSpectrumProps) {
 
       {/* ── Controls ── */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px', alignItems: 'center' }}>
-        <span style={{ fontSize: '11px', color: '#444', marginRight: '2px' }}>
+        <span style={{ fontSize: '12px', color: '#a9b8d3', marginRight: '2px' }}>
           {isHydrogen ? 'Series:' : 'Stage:'}
         </span>
         {filterDefs.map(s => (
           <button
             key={s.name}
             onClick={() => toggleSeries(s.name)}
+            aria-pressed={activeSeries.has(s.name)}
             style={{
-              padding: '2px 10px',
-              fontSize: '11px',
-              border: `1px solid ${activeSeries.has(s.name) ? s.labelColor : '#2a2a2a'}`,
+              padding: '4px 11px',
+              fontSize: '12px',
+              border: `1px solid ${activeSeries.has(s.name) ? s.labelColor : '#46536b'}`,
               borderRadius: '4px',
               background: activeSeries.has(s.name) ? `${s.labelColor}20` : 'transparent',
-              color: activeSeries.has(s.name) ? s.labelColor : '#3a3a3a',
+              color: activeSeries.has(s.name) ? s.labelColor : '#8794ad',
               cursor: 'pointer',
               transition: 'all 0.12s',
             }}
@@ -564,31 +456,30 @@ export default function HydrogenSpectrum({ Z = 1 }: HydrogenSpectrumProps) {
 
         {isHydrogen && (
           <div style={{ marginLeft: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <span style={{ fontSize: '11px', color: '#444' }}>n₂ range:</span>
-            <span style={{ fontSize: '11px', color: '#666', minWidth: '10px' }}>{n2Min}</span>
+            <span style={{ fontSize: '12px', color: '#a9b8d3' }}>Upper level n₂:</span>
+            <span style={{ fontSize: '12px', color: '#dce7ff', minWidth: '14px', textAlign: 'right' }}>{n2Min}</span>
             <input
-              type="range" min={2} max={9} value={n2Min}
+              type="range" min={2} max={N2_MAX} value={n2Min} aria-label="Lowest upper level"
               onChange={e => setN2Min(Math.min(parseInt(e.target.value), n2Max))}
-              style={{ width: '70px', accentColor: '#666' }}
+              style={{ width: '80px', accentColor: '#91b6ff' }}
             />
-            <span style={{ fontSize: '11px', color: '#555' }}>–</span>
+            <span style={{ fontSize: '12px', color: '#a9b8d3' }}>to</span>
             <input
-              type="range" min={2} max={9} value={n2Max}
+              type="range" min={2} max={N2_MAX} value={n2Max} aria-label="Highest upper level"
               onChange={e => setN2Max(Math.max(parseInt(e.target.value), n2Min))}
-              style={{ width: '70px', accentColor: '#666' }}
+              style={{ width: '80px', accentColor: '#91b6ff' }}
             />
-            <span style={{ fontSize: '11px', color: '#666', minWidth: '10px' }}>{n2Max}</span>
+            <span style={{ fontSize: '12px', color: '#dce7ff', minWidth: '14px' }}>{n2Max}</span>
           </div>
         )}
       </div>
 
-      {!isHydrogen && (
-        <div style={{ fontSize: '10px', color: 'rgba(255,255,255,0.35)', margin: '-4px 0 10px' }}>
-          Real measured emission lines — NIST Handbook of Basic Atomic Spectroscopic Data,
-          persistent lines of {getElement(Z)?.symbol} I/II. Relative intensities aren&rsquo;t
-          comparable across elements.
-        </div>
-      )}
+      <p className="controlNote" style={{ margin: '0 0 10px' }}>
+        {isHydrogen
+          ? 'Vacuum wavelengths from the Rydberg formula. Dashed lines are the series limits, n₂ → ∞. Click a line to see its transition.'
+          : <>Measured emission lines: the persistent lines of {getElement(Z)?.symbol} I and II in NIST&rsquo;s Handbook of Basic
+            Atomic Spectroscopic Data. Wavelengths are in vacuum below 200 nm and in air above.</>}
+      </p>
 
       {/* ── Canvas + tooltip overlay ── */}
       <div style={{ position: 'relative', width: '100%' }}>
@@ -619,10 +510,11 @@ export default function HydrogenSpectrum({ Z = 1 }: HydrogenSpectrumProps) {
               : tooltipPos.x + 16));
           const rows: [string, React.ReactNode][] = [
             ['Region',     hovered.emRegion],
-            ['Wavelength', hovered.wavelength < 1000
-              ? `${hovered.wavelength.toFixed(1)} nm`
-              : `${(hovered.wavelength / 1000).toFixed(3)} μm`],
-            ['Frequency',  `${(hovered.frequency / 1e12).toFixed(2)} THz`],
+            [isHydrogen ? 'λ (vacuum)' : hovered.wavelength < 200 ? 'λ (vacuum)' : 'λ (air)', formatNm(hovered.wavelength)],
+            // The refractive-index formula, and the textbook habit, only cover this range.
+            ...(isHydrogen && hovered.wavelength > 230 && hovered.wavelength < 1690
+              ? [['λ (air)', formatNm(vacuumToAirNm(hovered.wavelength))] as [string, React.ReactNode]] : []),
+            ['Frequency',  `${(hovered.frequency / 1e12).toFixed(1)} THz`],
             ['Energy',     `${hovered.energy.toFixed(3)} eV`],
           ];
           if (hovered.transition) {
@@ -674,19 +566,19 @@ export default function HydrogenSpectrum({ Z = 1 }: HydrogenSpectrumProps) {
             }}>
               <div style={{ marginBottom: '8px' }}>
                 <div style={{ color: hovered.labelColor, fontWeight: 600, fontSize: '13px', letterSpacing: '0.01em' }}>
-                  {hovered.series}{hovered.transition ? '' : ' Series'}
+                  {hovered.transition ? hovered.series : lineName(hovered)}
                 </div>
-                <div style={{ color: 'rgba(255,255,255,0.3)', fontSize: '11px', marginTop: '1px' }}>
+                <div style={{ color: 'rgba(255,255,255,0.75)', fontSize: '12px', marginTop: '1px' }}>
                   {hovered.transition
-                    ? `${hovered.transition.lower.configuration} (${hovered.transition.lower.term}${hovered.transition.lower.j}) → ${hovered.transition.upper.configuration} (${hovered.transition.upper.term}${hovered.transition.upper.j})`
-                    : `n = ${hovered.n1} → ${hovered.n2}`}
+                    ? `${hovered.transition.upper.configuration} (${hovered.transition.upper.term}${hovered.transition.upper.j}) → ${hovered.transition.lower.configuration} (${hovered.transition.lower.term}${hovered.transition.lower.j})`
+                    : `n = ${hovered.n2} → ${hovered.n1}`}
                 </div>
               </div>
               <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '8px', display: 'grid', gridTemplateColumns: 'auto 1fr', rowGap: '5px', columnGap: '12px' }}>
                 {rows.map(([label, value]) => (
                   <Fragment key={label}>
-                    <span style={{ color: 'rgba(255,255,255,0.35)', fontSize: '11px', whiteSpace: 'nowrap' }}>{label}</span>
-                    <span style={{ color: 'rgba(255,255,255,0.82)', fontSize: '11px', textAlign: 'right' }}>{value}</span>
+                    <span style={{ color: 'rgba(255,255,255,0.62)', fontSize: '12px', whiteSpace: 'nowrap' }}>{label}</span>
+                    <span style={{ color: 'rgba(255,255,255,0.92)', fontSize: '12px', textAlign: 'right' }}>{value}</span>
                   </Fragment>
                 ))}
               </div>
@@ -695,77 +587,8 @@ export default function HydrogenSpectrum({ Z = 1 }: HydrogenSpectrumProps) {
         })()}
       </div>
 
-      {/* ── Transition-state cross-sections ── */}
-      {activeTransition && upperState && lowerState && (
-        <div style={{
-          marginTop: '10px',
-          borderTop: '1px solid rgba(255,255,255,0.08)',
-          paddingTop: '10px'
-        }}>
-          <div style={{ color: 'rgba(255,255,255,0.82)', fontSize: '12px', marginBottom: '8px' }}>
-            Transition Cloud Cross-Sections ({activeTransition.n2}{orbitalLetter(upperState.l)} → {activeTransition.n1}{orbitalLetter(lowerState.l)})
-          </div>
-          {/* Cards shrink to share one row on narrow screens rather than wrapping
-              the "Final" card under the arrow. */}
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-            <div style={{
-              border: '1px solid rgba(255,255,255,0.14)',
-              borderRadius: '8px',
-              background: '#04070d',
-              padding: '6px',
-              width: `${SLICE_SIZE + 12}px`,
-              minWidth: 0,
-              flexShrink: 1,
-            }}>
-              {upperSliceUrl && (
-                // next/image isn't a fit here: this is a client-generated data URL
-                // (canvas cross-section render), not an optimizable static asset.
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={upperSliceUrl}
-                  alt={`Upper state ${upperState.n}${orbitalLetter(upperState.l)} cross-section`}
-                  width={SLICE_SIZE}
-                  height={SLICE_SIZE}
-                  style={{ display: 'block', width: '100%', maxWidth: `${SLICE_SIZE}px`, height: 'auto', aspectRatio: '1', borderRadius: '5px' }}
-                />
-              )}
-              <div style={{ marginTop: '5px', fontSize: '11px', color: 'rgba(255,255,255,0.66)', textAlign: 'center' }}>
-                Initial: {upperState.n}{orbitalLetter(upperState.l)}
-              </div>
-            </div>
-
-            <div style={{ color: 'rgba(255,255,255,0.58)', fontSize: '20px', padding: '0 3px' }}>→</div>
-
-            <div style={{
-              border: '1px solid rgba(255,255,255,0.14)',
-              borderRadius: '8px',
-              background: '#04070d',
-              padding: '6px',
-              width: `${SLICE_SIZE + 12}px`,
-              minWidth: 0,
-              flexShrink: 1,
-            }}>
-              {lowerSliceUrl && (
-                // next/image isn't a fit here: this is a client-generated data URL
-                // (canvas cross-section render), not an optimizable static asset.
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={lowerSliceUrl}
-                  alt={`Lower state ${lowerState.n}${orbitalLetter(lowerState.l)} cross-section`}
-                  width={SLICE_SIZE}
-                  height={SLICE_SIZE}
-                  style={{ display: 'block', width: '100%', maxWidth: `${SLICE_SIZE}px`, height: 'auto', aspectRatio: '1', borderRadius: '5px' }}
-                />
-              )}
-              <div style={{ marginTop: '5px', fontSize: '11px', color: 'rgba(255,255,255,0.66)', textAlign: 'center' }}>
-                Final: {lowerState.n}{orbitalLetter(lowerState.l)}
-              </div>
-            </div>
-          </div>
-          <div style={{ marginTop: '7px', color: 'rgba(255,255,255,0.45)', fontSize: '10px' }}>
-            Cross-section plane: y = 0. Click a spectrum line to pin a transition.
-          </div>
-        </div>
+      {isHydrogen && selectedLine?.n1 !== undefined && selectedLine.n2 !== undefined && (
+        <TransitionPanel nUp={selectedLine.n2} nLow={selectedLine.n1} title={lineName(selectedLine)} />
       )}
     </div>
   );

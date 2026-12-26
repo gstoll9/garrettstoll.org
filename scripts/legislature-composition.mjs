@@ -7,7 +7,7 @@
 
 import { parse } from 'node-html-parser';
 
-const UA = 'garrettstoll.info-worldmap/0.1 (https://github.com/gstoll9/garrettstoll.info)';
+const UA = 'garrettstoll.org-worldmap/0.1 (https://github.com/gstoll9/garrettstoll.org)';
 
 async function infoboxHtml(title) {
   const qs = new URLSearchParams({

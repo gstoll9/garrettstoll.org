@@ -1,18 +1,26 @@
 'use client'
+import 'katex/dist/katex.min.css';
 import './styles/HydrogenAtom.css';
-import ElectronCloud from './components/ElectronCloud';
+import dynamic from 'next/dynamic';
 import HydrogenText from './components/text/pageText';
 import SpectrumMath from './components/text/SpectrumMath';
 import HydrogenSpectrum from './components/HydrogenSpectrum';
+import OrbitalControls, { type CloudView } from './components/OrbitalControls';
 import WaveStatePlots from './components/WaveStatePlots';
 import PeriodicTable from './components/PeriodicTable';
 import StandardLayout from '@/layouts/standardLayout';
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import { getElement } from './data/elements';
 import { effectiveNuclearCharge, outermostSubshell } from './utils/slater';
+import { clampState, type Basis, type QuantumState } from './utils/hydrogenic';
+
+const ElectronCloud = dynamic(() => import('./components/ElectronCloud'), {
+  ssr: false,
+  loading: () => <div className="hydrogenCloudLoading">Loading 3D view…</div>,
+});
 
 const TABS = [
-  { id: 'wave',     label: 'Wave' },
+  { id: 'wave',     label: 'Orbitals' },
   { id: 'spectrum', label: 'Spectrum' },
 ] as const;
 type Tab = typeof TABS[number]['id'];
@@ -25,19 +33,24 @@ const MOBILE_QUERY = '(max-width: 768px)';
 export default function Home() {
   const [activeTab, setActiveTab] = useState<Tab>('wave');
   const [mathOpen, setMathOpen] = useState<boolean | null>(null);
-  const [selectedState, setSelectedState] = useState({ n: 2, l: 1, m: 0 });
+  const [state, setState] = useState<QuantumState>({ n: 3, l: 2, m: 0 });
+  const [basis, setBasis] = useState<Basis>('complex');
+  const [view, setView] = useState<CloudView>({ probability: 0.9, cutaway: null, compare: false, phase: true });
   const [selectedZ, setSelectedZ] = useState(1);
   const [tableOpen, setTableOpen] = useState(false);
 
   const element = getElement(selectedZ)!;
+  // Each subshell of a many-electron atom is drawn as a hydrogenic orbital with this charge.
+  const zEff = effectiveNuclearCharge(selectedZ, element.configuration, state.n, state.l);
+
+  const handleStateChange = (next: QuantumState) => setState(clampState(next.n, next.l, next.m));
 
   const handleElementSelect = (Z: number) => {
     setSelectedZ(Z);
     // Default to the new element's outermost (valence) subshell — the most illustrative
     // orbital to land on when switching elements.
-    const el = getElement(Z)!;
-    const outer = outermostSubshell(el.configuration);
-    setSelectedState({ n: outer.n, l: outer.l, m: 0 });
+    const outer = outermostSubshell(getElement(Z)!.configuration);
+    setState({ n: outer.n, l: outer.l, m: 0 });
     // Whether the pick changed the element or just re-confirmed the current one,
     // the table's job is done — collapse it back down.
     setTableOpen(false);
@@ -45,11 +58,6 @@ export default function Home() {
 
   const toggleMath = () => setMathOpen(o => !(o ?? !window.matchMedia(MOBILE_QUERY).matches));
   const drawerState = mathOpen === null ? '' : mathOpen ? ' open' : ' closed';
-
-  const renderZ = useMemo(
-    () => effectiveNuclearCharge(selectedZ, element.configuration, selectedState.n, selectedState.l),
-    [selectedZ, element, selectedState.n, selectedState.l]
-  );
 
   const main = (
     <div className="hydrogenPage">
@@ -76,6 +84,7 @@ export default function Home() {
               key={tab.id}
               className={`energyNode${activeTab === tab.id ? ' active' : ''}`}
               onClick={() => setActiveTab(tab.id)}
+              aria-pressed={activeTab === tab.id}
               style={{ left: `${(i / (TABS.length - 1)) * 100}%` }}
             >
               <span className="energyDot" />
@@ -88,6 +97,7 @@ export default function Home() {
             className={`mathNavToggle${drawerState}`}
             onClick={toggleMath}
             title="Show/hide equations"
+            aria-label="Show/hide equations"
           >
             <span className="mathNavToggleIcon">∑</span>
             <span className="mathNavToggleLabel">Math</span>
@@ -96,7 +106,7 @@ export default function Home() {
       </nav>
 
       {/* ── Periodic table selector — drives Z/Z_eff for every visualization below ── */}
-      <div className={`periodicTableCollapse${tableOpen ? ' open' : ''}`}>
+      <div className={`periodicTableCollapse${tableOpen ? ' open' : ''}`} inert={!tableOpen}>
         <PeriodicTable selectedZ={selectedZ} onSelect={handleElementSelect} />
       </div>
 
@@ -106,16 +116,9 @@ export default function Home() {
         {/* Collapsible math sidebar */}
         <aside className={`mathDrawer${drawerState}`}>
           <div className="mathDrawerInner">
-            {activeTab === 'wave' ? (
-              <HydrogenText
-                n={selectedState.n}
-                l={selectedState.l}
-                m={selectedState.m}
-                onStateChange={setSelectedState}
-              />
-            ) : (
-              <SpectrumMath Z={selectedZ} />
-            )}
+            {activeTab === 'wave'
+              ? <HydrogenText state={state} basis={basis} Z={selectedZ} zEff={zEff} />
+              : <SpectrumMath Z={selectedZ} />}
           </div>
         </aside>
 
@@ -131,26 +134,24 @@ export default function Home() {
         <div className="vizArea">
           {activeTab === 'wave'
             ? (
-              <div className="waveVizStack">
-                <div className="waveCloudPanel">
-                  <ElectronCloud
-                    n={selectedState.n}
-                    l={selectedState.l}
-                    m={selectedState.m}
-                    onStateChange={setSelectedState}
-                    Z={selectedZ}
-                    elementSymbol={element.symbol}
-                    configuration={element.configuration}
-                    realIonizationEnergyEV={element.ionizationEnergyEV}
-                  />
-                </div>
-                <div className="wavePlotsPanel">
-                  <WaveStatePlots
-                    n={selectedState.n}
-                    l={selectedState.l}
-                    m={selectedState.m}
-                    Z={renderZ}
-                  />
+              <div className="waveLayout">
+                <OrbitalControls
+                  state={state}
+                  onStateChange={handleStateChange}
+                  basis={basis}
+                  onBasisChange={setBasis}
+                  view={view}
+                  onViewChange={patch => setView(v => ({ ...v, ...patch }))}
+                  element={element}
+                  zEff={zEff}
+                />
+                <div className="waveVizStack">
+                  <div className="waveCloudPanel">
+                    <ElectronCloud state={state} basis={basis} view={view} element={element} zEff={zEff} />
+                  </div>
+                  <div className="wavePlotsPanel">
+                    <WaveStatePlots state={state} basis={basis} Z={zEff} isHydrogen={selectedZ === 1} />
+                  </div>
                 </div>
               </div>
             )

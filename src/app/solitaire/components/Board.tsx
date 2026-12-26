@@ -1,5 +1,5 @@
 'use client'
-import { DndContext, DragEndEvent, DragStartEvent } from '@dnd-kit/core';
+import { DndContext, DragEndEvent } from '@dnd-kit/core';
 import { useEffect, useState } from 'react';
 import { createDeck } from '../lib/gameLogic';
 import { Card as CardType } from '../lib/types';
@@ -13,7 +13,6 @@ function getPileIndex(pileId: string): number {
 export default function Board() {
   const [tableau, setTableau] = useState<CardType[][]>([]);
   const [stock, setStock] = useState<CardType[]>([]);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
 
   useEffect(() => {
     const deck = createDeck();
@@ -35,10 +34,6 @@ export default function Board() {
     setTableau(tableauInit);
     setStock(deck.slice(deckIndex));
   }, []);
-
-    function handleDragStart(event: DragStartEvent) {
-      setDraggingId(event.active.id as string);
-    }
 
     function handleDragEnd(event: DragEndEvent) {
         const { active, over } = event;

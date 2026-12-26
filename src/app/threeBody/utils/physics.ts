@@ -110,8 +110,6 @@ function scaleVector(
  * Runge-Kutta 4th order integration step
  */
 export function rk4Step(state: SystemState, dt: number): SystemState {
-  const n = state.bodies.length;
-  
   // k1: derivatives at current state
   const k1 = calculateDerivatives(state);
   

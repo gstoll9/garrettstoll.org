@@ -541,24 +541,29 @@ def save_wikipedia(topic, soup=None, paragraphs=None, logic_objects=None, citati
     Optionally saves paragraphs, logic objects, and citations to a JSON file.
     """
 
+    # fetch the soup if not provided
     if soup is None:
         soup = fetch_wikipedia(topic)
     
+    # make directory
     topic = topic.replace(' ', '_')
     if not directory:
         directory = os.path.dirname(os.path.abspath(__file__)) + f'/artifacts/wikipedia_pages/{topic}/'
     os.makedirs(directory, exist_ok=True)
 
+    # save soup to HTML file
     html_path = os.path.join(directory, f"{topic}.html")  
     with open(html_path, "w", encoding="utf-8") as f:
         f.write(str(soup))
         print(f"Wikipedia page saved to {html_path}")
     
+    # save paragraphs to a pickle file
     if paragraphs is not None:
         paragraphs_path = os.path.join(directory, f"{topic}.pkl")
         paragraphs.to_pickle(paragraphs_path)
         print(f"Paragraphs saved to {paragraphs_path}")
     
+    # save citations to a JSON file
     if citations_df is not None:
         citations_path = os.path.join(directory, f"{topic}_citations.json")
         citations_df.to_json(citations_path, orient="records", indent=2)

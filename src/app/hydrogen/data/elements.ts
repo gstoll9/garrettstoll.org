@@ -1,7 +1,8 @@
 // Elements Z=1-36 (Hydrogen through Krypton), sourced from Wikipedia's consolidated data
 // pages (see the planning appendix for exact citations):
 // - Electron configurations of the elements (data page)
-// - Ionization energies of the elements (data page)
+// - Ionization energies of the elements (data page), checked against NIST's Atomic Spectra
+//   Database (https://physics.nist.gov/PhysRefData/ASD/ionEnergy.html)
 // - Atomic radii of the elements (data page) — "calculated" (Clementi et al. SCF) radius,
 //   chosen because it's the only radius definition with no gaps across this range.
 //
@@ -9,6 +10,8 @@
 // {n, l, electrons} subshells (l: 0=s, 1=p, 2=d, 3=f) — used by utils/slater.ts to compute
 // each subshell's Slater screening constant. Only Cr (Z=24) and Cu (Z=29) deviate from
 // straightforward Aufbau filling in this range (confirmed from source, not assumed).
+//
+// Ground-state terms (GROUND_TERMS) are also from NIST's ground-level table; ° marks odd parity.
 
 export type Subshell = { n: number; l: number; electrons: number };
 
@@ -44,7 +47,7 @@ export const elements: ElementData[] = [
   { Z: 18, symbol: 'Ar', name: 'Argon', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6)], ionizationEnergyEV: 15.760, atomicRadiusPm: 71 },
   { Z: 19, symbol: 'K', name: 'Potassium', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6), s(4, 0, 1)], ionizationEnergyEV: 4.341, atomicRadiusPm: 243 },
   { Z: 20, symbol: 'Ca', name: 'Calcium', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6), s(4, 0, 2)], ionizationEnergyEV: 6.113, atomicRadiusPm: 194 },
-  { Z: 21, symbol: 'Sc', name: 'Scandium', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6), s(3, 2, 1), s(4, 0, 2)], ionizationEnergyEV: 6.562, atomicRadiusPm: 184 },
+  { Z: 21, symbol: 'Sc', name: 'Scandium', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6), s(3, 2, 1), s(4, 0, 2)], ionizationEnergyEV: 6.561, atomicRadiusPm: 184 },
   { Z: 22, symbol: 'Ti', name: 'Titanium', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6), s(3, 2, 2), s(4, 0, 2)], ionizationEnergyEV: 6.828, atomicRadiusPm: 176 },
   { Z: 23, symbol: 'V', name: 'Vanadium', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6), s(3, 2, 3), s(4, 0, 2)], ionizationEnergyEV: 6.746, atomicRadiusPm: 171 },
   { Z: 24, symbol: 'Cr', name: 'Chromium', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6), s(3, 2, 5), s(4, 0, 1)], ionizationEnergyEV: 6.767, atomicRadiusPm: 166 }, // exception: 3d5 4s1
@@ -59,7 +62,7 @@ export const elements: ElementData[] = [
   { Z: 33, symbol: 'As', name: 'Arsenic', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6), s(3, 2, 10), s(4, 0, 2), s(4, 1, 3)], ionizationEnergyEV: 9.789, atomicRadiusPm: 114 },
   { Z: 34, symbol: 'Se', name: 'Selenium', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6), s(3, 2, 10), s(4, 0, 2), s(4, 1, 4)], ionizationEnergyEV: 9.752, atomicRadiusPm: 103 },
   { Z: 35, symbol: 'Br', name: 'Bromine', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6), s(3, 2, 10), s(4, 0, 2), s(4, 1, 5)], ionizationEnergyEV: 11.814, atomicRadiusPm: 94 },
-  { Z: 36, symbol: 'Kr', name: 'Krypton', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6), s(3, 2, 10), s(4, 0, 2), s(4, 1, 6)], ionizationEnergyEV: 13.999, atomicRadiusPm: 88 },
+  { Z: 36, symbol: 'Kr', name: 'Krypton', configuration: [s(1, 0, 2), s(2, 0, 2), s(2, 1, 6), s(3, 0, 2), s(3, 1, 6), s(3, 2, 10), s(4, 0, 2), s(4, 1, 6)], ionizationEnergyEV: 14.000, atomicRadiusPm: 88 },
 ];
 
 export function getElement(Z: number): ElementData | undefined {
@@ -71,4 +74,19 @@ export function getElement(Z: number): ElementData | undefined {
 export function configurationLabel(configuration: Subshell[]): string {
   const orbitalLetters = ['s', 'p', 'd', 'f'];
   return configuration.map(sub => `${sub.n}${orbitalLetters[sub.l]}${sub.electrons}`).join(' ');
+}
+
+// [2S+1, L with parity, J] of each neutral atom's ground level, Z = 1 … 36.
+const GROUND_TERMS: [number, string, string][] = [
+  [2, 'S', '1/2'], [1, 'S', '0'],
+  [2, 'S', '1/2'], [1, 'S', '0'], [2, 'P°', '1/2'], [3, 'P', '0'], [4, 'S°', '3/2'], [3, 'P', '2'], [2, 'P°', '3/2'], [1, 'S', '0'],
+  [2, 'S', '1/2'], [1, 'S', '0'], [2, 'P°', '1/2'], [3, 'P', '0'], [4, 'S°', '3/2'], [3, 'P', '2'], [2, 'P°', '3/2'], [1, 'S', '0'],
+  [2, 'S', '1/2'], [1, 'S', '0'],
+  [2, 'D', '3/2'], [3, 'F', '2'], [4, 'F', '3/2'], [7, 'S', '3'], [6, 'S', '5/2'], [5, 'D', '4'], [4, 'F', '9/2'], [3, 'F', '4'], [2, 'S', '1/2'], [1, 'S', '0'],
+  [2, 'P°', '1/2'], [3, 'P', '0'], [4, 'S°', '3/2'], [3, 'P', '2'], [2, 'P°', '3/2'], [1, 'S', '0'],
+];
+
+export function groundTermLatex(Z: number): string {
+  const [mult, L, J] = GROUND_TERMS[Z - 1];
+  return `{}^{${mult}}\\mathrm{${L[0]}}${L.length > 1 ? '^{\\circ}' : ''}_{${J}}`;
 }

@@ -81,7 +81,7 @@ base.splice(1, 0, {
 
 const out = {
   version: 8,
-  name: 'garrettstoll.info world map',
+  name: 'garrettstoll.org world map',
   metadata: { 'wm:labels-start': labels[0].id },
   projection: { type: 'globe' },
   sky: {

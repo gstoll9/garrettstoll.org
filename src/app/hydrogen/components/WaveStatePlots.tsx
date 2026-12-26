@@ -1,61 +1,40 @@
 "use client";
 
 import * as d3 from 'd3';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { radialWavefunction } from '../utils/hydrogenCloud';
-
-interface WaveStatePlotsProps {
-  n: number;
-  l: number;
-  m: number;
-  Z?: number;
-}
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { InlineMath } from 'react-katex';
+import {
+  phiFunction, radialFunction, radialMoments, radialNodes, radialQuantile, realSubscript, thetaFunction, thetaNodes,
+  type Basis, type QuantumState,
+} from '../utils/hydrogenic';
+import { RYDBERG_EV, RYDBERG_H_EV } from '../utils/constants';
+import { NEGATIVE_COLOR, POSITIVE_COLOR } from '../utils/phase';
 
 type Point = { x: number; y: number };
+type Marker = { x: number; label?: string; kind: 'node' | 'mean' | 'turning' };
+type Level = { y: number; label?: string };
 
-function factorial(value: number): number {
-  if (value <= 1) return 1;
-  let out = 1;
-  for (let i = 2; i <= value; i++) out *= i;
-  return out;
-}
+type ChartSpec = {
+  data: Point[];
+  xDomain: [number, number];
+  // Leave out to fit the data.
+  yDomain?: [number, number];
+  xTicks?: number[];
+  xFormat?: (value: number) => string;
+  markers?: Marker[];
+  levels?: Level[];
+  band?: [number, number];
+  area?: boolean;
+  readout: (x: number) => string;
+};
 
-function associatedLegendre(l: number, mAbs: number, x: number): number {
-  if (mAbs > l) return 0;
-
-  let pmm = 1;
-  if (mAbs > 0) {
-    const somx2 = Math.sqrt(Math.max(0, (1 - x) * (1 + x)));
-    let fact = 1;
-    for (let i = 1; i <= mAbs; i++) {
-      pmm *= -fact * somx2;
-      fact += 2;
-    }
-  }
-
-  if (l === mAbs) return pmm;
-
-  let pmmp1 = x * (2 * mAbs + 1) * pmm;
-  if (l === mAbs + 1) return pmmp1;
-
-  let pll = 0;
-  for (let ll = mAbs + 2; ll <= l; ll++) {
-    pll = (x * (2 * ll - 1) * pmmp1 - (ll + mAbs - 1) * pmm) / (ll - mAbs);
-    pmm = pmmp1;
-    pmmp1 = pll;
-  }
-
-  return pll;
-}
-
-function angularPart(l: number, m: number, theta: number): number {
-  const absM = Math.abs(m);
-  const norm = Math.sqrt(
-    ((2 * l + 1) * factorial(l - absM)) / (4 * Math.PI * factorial(l + absM))
-  );
-  const p = associatedLegendre(l, absM, Math.cos(theta));
-  return norm * p;
-}
+const SAMPLES = 500;
+const compact = d3.format('.4~r');
+const tickLabel = (v: number) => (v !== 0 && (Math.abs(v) >= 1e5 || Math.abs(v) < 1e-3) ? v.toExponential(0) : compact(v))
+  .replace('-', '−');
+const sig3 = (v: number) => (v !== 0 && Math.abs(v) < 1e-3 ? v.toExponential(2)
+  : Math.abs(v) >= 1000 ? String(Number(v.toPrecision(3))) : v.toPrecision(3))
+  .replace('-', '−');
 
 // Charts are drawn at their real pixel size (not a fixed viewBox scaled to fit), so
 // tick labels stay legible from a phone-width single column to a wide two-column grid.
@@ -75,209 +54,275 @@ function useElementSize<T extends HTMLElement>() {
   return [ref, size] as const;
 }
 
-function buildChart(
-  data: Point[],
-  xDomain: [number, number],
-  xTicksCount: number,
-  yTicksCount: number,
-  xFormatter: ((value: number) => string) | undefined,
-  width: number,
-  height: number
-) {
-  // Fewer ticks when narrow so labels don't collide.
-  if (width < 360) xTicksCount = Math.min(xTicksCount, 4);
-  if (height < 160) yTicksCount = Math.min(yTicksCount, 3);
-  const margin = { top: 16, right: 18, bottom: 34, left: 52 };
+type Mode = { id: string; tab: string; name: string };
 
-  const x = d3.scaleLinear().domain(xDomain).range([margin.left, width - margin.right]);
-
-  const yExtent = d3.extent(data, (d) => d.y);
-  const yMin = yExtent[0] ?? -1;
-  const yMax = yExtent[1] ?? 1;
-  const same = Math.abs(yMax - yMin) < 1e-12;
-  const padding = same ? 1 : 0.12 * (yMax - yMin);
-  const y = d3
-    .scaleLinear()
-    .domain([yMin - padding, yMax + padding])
-    .nice()
-    .range([height - margin.bottom, margin.top]);
-
-  const line = d3
-    .line<Point>()
-    .x((d) => x(d.x))
-    .y((d) => y(d.y))
-    .curve(d3.curveMonotoneX);
-
-  const path = line(data) ?? '';
-  const xTicks = x.ticks(xTicksCount);
-  const yTicks = y.ticks(yTicksCount);
-  const zeroY = y(0);
-
-  return {
-    width,
-    height,
-    margin,
-    path,
-    xTicks,
-    yTicks,
-    x,
-    y,
-    zeroY,
-    xTickLabel: (value: number) => (xFormatter ? xFormatter(value) : d3.format('.2~g')(value)),
-  };
-}
-
-function thetaTickLabel(theta: number): string {
-  const eps = 1e-6;
-  if (Math.abs(theta) < eps) return '0';
-  if (Math.abs(theta - Math.PI / 2) < eps) return 'pi/2';
-  if (Math.abs(theta - Math.PI) < eps) return 'pi';
-  return d3.format('.2f')(theta);
-}
-
-type ChartSpec = {
-  data: Point[];
-  xDomain: [number, number];
-  xTicks: number;
-  yTicks: number;
-  xFormatter?: (value: number) => string;
-};
-
-function Chart({
-  title,
-  subtitle,
-  xLabel,
-  yLabel,
-  spec,
-}: {
-  title: string;
-  subtitle: string;
-  xLabel: string;
-  yLabel: string;
-  spec: ChartSpec;
+function PlotCard({ modes, mode, onMode, subtitle, children }: {
+  modes: Mode[]; mode: string; onMode: (id: string) => void; subtitle: ReactNode; children: ReactNode;
 }) {
-  const [boxRef, size] = useElementSize<HTMLDivElement>();
-  const chart = useMemo(
-    () => buildChart(spec.data, spec.xDomain, spec.xTicks, spec.yTicks, spec.xFormatter,
-      Math.max(160, size.width), Math.max(120, size.height)),
-    [spec, size.width, size.height]
-  );
-
   return (
     <section className="wavePlotCard">
       <header className="wavePlotHead">
-        <h3>{title}</h3>
+        <div className="segmented" role="group" aria-label="Plot">
+          {modes.map(o => (
+            <button key={o.id} type="button" aria-pressed={o.id === mode} aria-label={o.name} title={o.name} onClick={() => onMode(o.id)}>
+              <InlineMath math={o.tab} />
+            </button>
+          ))}
+        </div>
         <p>{subtitle}</p>
       </header>
-
-      <div ref={boxRef} className="wavePlotSvg">
-      {size.width > 0 && (
-      <svg width={chart.width} height={chart.height} style={{ display: 'block' }} role="img" aria-label={title}>
-        <rect x={0} y={0} width={chart.width} height={chart.height} fill="transparent" />
-
-        {chart.yTicks.map((t) => (
-          <g key={`y-${t}`}>
-            <line
-              x1={chart.margin.left}
-              x2={chart.width - chart.margin.right}
-              y1={chart.y(t)}
-              y2={chart.y(t)}
-              className="waveGridLine"
-            />
-            <text x={chart.margin.left - 8} y={chart.y(t) + 4} textAnchor="end" className="waveTickText">
-              {d3.format('.2~g')(t)}
-            </text>
-          </g>
-        ))}
-
-        {chart.xTicks.map((t) => (
-          <g key={`x-${t}`}>
-            <line
-              x1={chart.x(t)}
-              x2={chart.x(t)}
-              y1={chart.margin.top}
-              y2={chart.height - chart.margin.bottom}
-              className="waveGridLine"
-            />
-            <text x={chart.x(t)} y={chart.height - chart.margin.bottom + 18} textAnchor="middle" className="waveTickText">
-              {chart.xTickLabel(t)}
-            </text>
-          </g>
-        ))}
-
-        <line
-          x1={chart.margin.left}
-          x2={chart.width - chart.margin.right}
-          y1={chart.zeroY}
-          y2={chart.zeroY}
-          className="waveAxisZero"
-        />
-
-        <path d={chart.path} className="waveDataPath" />
-
-        <text x={(chart.margin.left + chart.width - chart.margin.right) / 2} y={chart.height - 6} textAnchor="middle" className="waveAxisLabel">
-          {xLabel}
-        </text>
-        <text
-          x={16}
-          y={(chart.margin.top + chart.height - chart.margin.bottom) / 2}
-          textAnchor="middle"
-          transform={`rotate(-90 16 ${(chart.margin.top + chart.height - chart.margin.bottom) / 2})`}
-          className="waveAxisLabel"
-        >
-          {yLabel}
-        </text>
-      </svg>
-      )}
-      </div>
+      {children}
     </section>
   );
 }
 
-export default function WaveStatePlots({ n, l, m, Z = 1 }: WaveStatePlotsProps) {
-  const radialData = useMemo(() => {
-    const rMax = Math.max(8, (n * n * 6) / Z);
-    const samples = 260;
-    return d3.range(samples).map((i) => {
-      const r = (i / (samples - 1)) * rMax;
-      return { x: r, y: radialWavefunction(n, l, r, Z) };
-    });
-  }, [n, l, Z]);
+function LineChart({ spec, xLabel, yLabel, title }: { spec: ChartSpec; xLabel: string; yLabel: string; title: string }) {
+  const [boxRef, size] = useElementSize<HTMLDivElement>();
+  const [hoverX, setHoverX] = useState<number | null>(null);
+  const clipId = useId();
+  const width = Math.max(160, size.width);
+  const height = Math.max(110, size.height);
+  const margin = { top: 12, right: 14, bottom: 34, left: 54 };
 
-  const radialChart = useMemo<ChartSpec>(() => {
-    const rMax = radialData[radialData.length - 1]?.x ?? 1;
-    return { data: radialData, xDomain: [0, rMax], xTicks: 6, yTicks: 5 };
-  }, [radialData]);
+  const chart = useMemo(() => {
+    const x = d3.scaleLinear().domain(spec.xDomain).range([margin.left, width - margin.right]);
+    const [lo = 0, hi = 1] = d3.extent(spec.data, d => d.y) as [number, number];
+    const pad = 0.1 * (hi - lo || 1);
+    const y = d3.scaleLinear().range([height - margin.bottom, margin.top]);
+    if (spec.yDomain) y.domain(spec.yDomain);
+    else y.domain([Math.min(0, lo < 0 ? lo - pad : 0), Math.max(0, hi > 0 ? hi + pad : 0)]);
+    const finite = (d: Point) => Number.isFinite(d.y);
+    return {
+      x, y,
+      path: d3.line<Point>().defined(finite).x(d => x(d.x)).y(d => y(d.y))(spec.data) ?? '',
+      area: spec.area
+        ? d3.area<Point>().defined(finite).x(d => x(d.x)).y0(y(0)).y1(d => y(d.y))(spec.data) ?? '' : '',
+      xTicks: spec.xTicks ?? x.ticks(width < 360 ? 4 : 6),
+      yTicks: y.ticks(height < 160 ? 3 : 5),
+    };
+  }, [spec, width, height, margin.left, margin.right, margin.top, margin.bottom]);
 
-  const angularData = useMemo(() => {
-    const samples = 260;
-    return d3.range(samples).map((i) => {
-      const theta = (i / (samples - 1)) * Math.PI;
-      return { x: theta, y: angularPart(l, m, theta) };
-    });
-  }, [l, m]);
+  const { x, y } = chart;
+  const top = margin.top;
+  const bottom = height - margin.bottom;
+  const right = width - margin.right;
 
-  const angularChart = useMemo<ChartSpec>(
-    () => ({ data: angularData, xDomain: [0, Math.PI], xTicks: 5, yTicks: 5, xFormatter: thetaTickLabel }),
-    [angularData]
+  return (
+    <div ref={boxRef} className="wavePlotSvg">
+      {size.width > 0 && (
+        <svg width={width} height={height} role="img" aria-label={title}
+          onPointerMove={e => {
+            const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
+            setHoverX(px >= margin.left && px <= right ? x.invert(px) : null);
+          }}
+          onPointerLeave={() => setHoverX(null)}>
+          <defs>
+            <clipPath id={clipId}><rect x={margin.left} y={top} width={right - margin.left} height={bottom - top} /></clipPath>
+          </defs>
+
+          {spec.band && (
+            <rect className="waveBand" x={x(spec.band[0])} width={x(spec.band[1]) - x(spec.band[0])} y={top} height={bottom - top} />
+          )}
+          {chart.yTicks.map(t => (
+            <g key={`y${t}`}>
+              <line x1={margin.left} x2={right} y1={y(t)} y2={y(t)} className="waveGridLine" />
+              <text x={margin.left - 7} y={y(t) + 3.5} textAnchor="end" className="waveTickText">{tickLabel(t)}</text>
+            </g>
+          ))}
+          {chart.xTicks.map(t => (
+            <g key={`x${t}`}>
+              <line x1={x(t)} x2={x(t)} y1={top} y2={bottom} className="waveGridLine" />
+              <text x={x(t)} y={bottom + 14} textAnchor="middle" className="waveTickText">{(spec.xFormat ?? tickLabel)(t)}</text>
+            </g>
+          ))}
+          <line x1={margin.left} x2={right} y1={y(0)} y2={y(0)} className="waveAxisZero" />
+
+          <g clipPath={`url(#${clipId})`}>
+            {spec.levels?.map(level => (
+              <line key={level.y} x1={margin.left} x2={right} y1={y(level.y)} y2={y(level.y)}
+                className={level.label ? 'waveLevel active' : 'waveLevel'} />
+            ))}
+            {spec.markers?.map(mk => (
+              <line key={`${mk.kind}${mk.x}`} x1={x(mk.x)} x2={x(mk.x)} y1={top} y2={bottom} className={`waveMarker ${mk.kind}`} />
+            ))}
+            {spec.area && <path d={chart.area} className="waveDataArea" />}
+            <path d={chart.path} className="waveDataPath" />
+          </g>
+          {spec.markers?.filter(mk => mk.label).map(mk => (
+            <text key={mk.label} x={Math.min(x(mk.x) + 5, right - 60)} y={top + 11} className="waveMarkerLabel">{mk.label}</text>
+          ))}
+          {spec.levels?.filter(level => level.label).map(level => (
+            <text key={level.label} x={right - 4} y={y(level.y) + 13} textAnchor="end" className="waveMarkerLabel">{level.label}</text>
+          ))}
+
+          {hoverX !== null && (
+            <g pointerEvents="none">
+              <line x1={x(hoverX)} x2={x(hoverX)} y1={top} y2={bottom} className="waveCrosshair" />
+              <text x={right - 4} y={bottom - 6} textAnchor="end" className="waveReadout">{spec.readout(hoverX)}</text>
+            </g>
+          )}
+
+          <text x={(margin.left + right) / 2} y={height - 5} textAnchor="middle" className="waveAxisLabel">{xLabel}</text>
+          <text textAnchor="middle" transform={`translate(12 ${(top + bottom) / 2}) rotate(-90)`} className="waveAxisLabel">{yLabel}</text>
+        </svg>
+      )}
+    </div>
   );
+}
+
+// |Y|² as distance from the origin, in the vertical plane through a lobe (z up).
+function PolarPlot({ l, m, basis }: { l: number; m: number; basis: Basis }) {
+  const [boxRef, size] = useElementSize<HTMLDivElement>();
+  const lobes = useMemo(() => {
+    const theta = thetaFunction(l, m, basis).value;
+    const phi0 = basis === 'real' && m < 0 ? Math.PI / (2 * -m) : 0;
+    const phi = phiFunction(m, basis).value;
+    // Opposite half-plane: e^{imπ} = (−1)^m in either basis.
+    const sides = [{ dir: 1, s: phi(phi0) }, { dir: -1, s: phi(phi0) * (m % 2 === 0 ? 1 : -1) }];
+    const bounds = [0, ...thetaNodes(l, m), Math.PI];
+    const out: { sign: number; points: [number, number][] }[] = [];
+    let max = 0;
+    for (const { dir, s } of sides) {
+      for (let i = 1; i < bounds.length; i++) {
+        const [a, b] = [bounds[i - 1], bounds[i]];
+        const points = d3.range(61).map((k): [number, number] => {
+          const t = a + ((b - a) * k) / 60;
+          const d = theta(t) ** 2;
+          max = Math.max(max, d);
+          return [dir * d * Math.sin(t), d * Math.cos(t)];
+        });
+        out.push({ sign: Math.sign(theta((a + b) / 2) * s), points });
+      }
+    }
+    return out.map(o => ({ ...o, points: o.points.map(([px, pz]): [number, number] => [px / max, pz / max]) }));
+  }, [l, m, basis]);
+
+  const width = Math.max(160, size.width);
+  const height = Math.max(110, size.height);
+  const scale = Math.min(width, height) / 2 - 14;
+  const [cx, cy] = [width / 2, height / 2 + 6];
+  return (
+    <div ref={boxRef} className="wavePlotSvg">
+      {size.width > 0 && (
+        <svg width={width} height={height} role="img" aria-label="Polar plot of the angular probability density">
+          {[0.5, 1].map(r => <circle key={r} cx={cx} cy={cy} r={r * scale} className="waveGridLine" fill="none" />)}
+          <line x1={cx - scale} x2={cx + scale} y1={cy} y2={cy} className="waveGridLine" />
+          <line x1={cx} x2={cx} y1={cy - scale - 12} y2={cy + scale} className="waveAxisZero" />
+          <text x={cx + 5} y={cy - scale - 6} className="waveAxisLabel">z</text>
+          {lobes.map((lobe, i) => {
+            const color = lobe.sign > 0 ? POSITIVE_COLOR : NEGATIVE_COLOR;
+            const outline = d3.line()(lobe.points.map(([px, pz]): [number, number] => [cx + px * scale, cy - pz * scale])) ?? '';
+            // The fill closes through the origin; the outline doesn't, so halves meet without a seam.
+            return (
+              <g key={i}>
+                <path d={`${outline}L${cx} ${cy}Z`} fill={color} fillOpacity={0.35} />
+                <path d={outline} fill="none" stroke={color} strokeWidth={1.4} />
+              </g>
+            );
+          })}
+        </svg>
+      )}
+    </div>
+  );
+}
+
+const RADIAL_MODES: Mode[] = [
+  { id: 'P', tab: 'r^2|R|^2', name: 'Radial probability density' },
+  { id: 'R', tab: 'R_{n\\ell}', name: 'Radial wavefunction' },
+  { id: 'V', tab: 'V_\\mathrm{eff}', name: 'Effective potential' },
+];
+const ANGULAR_MODES: Mode[] = [
+  { id: 'polar', tab: '|Y|^2', name: 'Polar plot of the angular density' },
+  { id: 'theta', tab: '\\Theta(\\theta)', name: 'Polar-angle factor' },
+];
+
+const THETA_TICKS = [0, 1, 2, 3, 4].map(k => (k * Math.PI) / 4);
+const thetaTickLabel = (t: number) => ['0', 'π/4', 'π/2', '3π/4', 'π'][Math.round((4 * t) / Math.PI)];
+
+type Props = { state: QuantumState; basis: Basis; Z: number; isHydrogen: boolean };
+
+export default function WaveStatePlots({ state, basis, Z, isHydrogen }: Props) {
+  const { n, l, m } = state;
+  const [radialMode, setRadialMode] = useState('P');
+  const [angularMode, setAngularMode] = useState('polar');
+  const rydberg = isHydrogen ? RYDBERG_H_EV : RYDBERG_EV;
+
+  const radialSpec = useMemo<ChartSpec>(() => {
+    const R = radialFunction(n, l, Z);
+    const rMax = radialQuantile(n, l, 0.9995, Z);
+    const rs = d3.range(SAMPLES + 1).map(i => (i / SAMPLES) * rMax);
+    const nodes = radialNodes(n, l, Z).map((r): Marker => ({ x: r, kind: 'node' }));
+    const base = { xDomain: [0, rMax] as [number, number] };
+    if (radialMode === 'V') {
+      // Hydrogenic units: 1 hartree = 2 Ry, energies in eV.
+      const V = (r: number) => 2 * rydberg * (-Z / r + (l * (l + 1)) / (2 * r * r));
+      const E = (k: number) => (-rydberg * Z * Z) / (k * k);
+      const spread = Math.sqrt(1 - (l * (l + 1)) / (n * n));
+      const turning: [number, number] = [(n * n * (1 - spread)) / Z, (n * n * (1 + spread)) / Z];
+      const floor = l === 0 ? 4 * E(n) : Math.max(4 * E(n), (-1.25 * rydberg * Z * Z) / (l * (l + 1)));
+      return {
+        ...base,
+        data: rs.map(r => ({ x: r, y: r === 0 ? (l === 0 ? -Infinity : Infinity) : V(r) })),
+        yDomain: [floor, 0.9 * -E(n)],
+        band: [turning[0], Math.min(turning[1], rMax)],
+        markers: turning.filter(r => r > 0 && r < rMax).map(r => ({ x: r, kind: 'turning' })),
+        // The other shells only for hydrogen: Z_eff belongs to this one orbital, so its ladder isn't the atom's.
+        levels: (isHydrogen ? d3.range(1, 11) : [n]).map(k => ({ y: E(k), label: k === n ? `E = ${sig3(E(n))} eV` : undefined })),
+        readout: r => `r = ${sig3(r)} a₀   V = ${sig3(V(r))} eV`,
+      };
+    }
+    if (radialMode === 'R') {
+      return {
+        ...base, markers: nodes,
+        data: rs.map(r => ({ x: r, y: R.value(r) })),
+        readout: r => `r = ${sig3(r)} a₀   R = ${sig3(R.value(r))}`,
+      };
+    }
+    const P = (r: number) => (r * R.value(r)) ** 2;
+    const mean = radialMoments(n, l, Z).r;
+    return {
+      ...base, area: true,
+      markers: [...nodes, { x: mean, kind: 'mean', label: `⟨r⟩ = ${sig3(mean)} a₀` }],
+      data: rs.map(r => ({ x: r, y: P(r) })),
+      readout: r => `r = ${sig3(r)} a₀   P = ${sig3(P(r))} a₀⁻¹`,
+    };
+  }, [n, l, Z, radialMode, rydberg, isHydrogen]);
+
+  const thetaSpec = useMemo<ChartSpec>(() => {
+    const T = thetaFunction(l, m, basis).value;
+    return {
+      data: d3.range(SAMPLES + 1).map(i => ({ x: (i / SAMPLES) * Math.PI, y: T((i / SAMPLES) * Math.PI) })),
+      xDomain: [0, Math.PI],
+      xTicks: THETA_TICKS,
+      xFormat: thetaTickLabel,
+      markers: thetaNodes(l, m).map(t => ({ x: t, kind: 'node' })),
+      readout: t => `θ = ${((t * 180) / Math.PI).toFixed(0)}°   Θ = ${sig3(T(t))}`,
+    };
+  }, [l, m, basis]);
+
+  const signedM = m > 0 ? `+${m}` : `${m}`;
+  const Rnl = `R_{${n}${n > 9 ? ',' : ''}${l}}`;
+  const Y = basis === 'real' && l > 0 ? `Y_{${realSubscript(l, m)}}` : `Y_{${l}}^{${signedM}}`;
+  const radialText = {
+    P: <><InlineMath math={`P(r)=r^2|${Rnl}|^2,`} /> the chance per unit radius{n - l - 1 > 0 ? '; dashed lines are nodes' : ''}</>,
+    R: <><InlineMath math={`${Rnl}(r)`} />{n - l - 1 > 0 ? ', changing sign at each node' : ', no radial nodes'}</>,
+    V: <><InlineMath math={`-\\frac{${isHydrogen ? '' : 'Z_\\mathrm{eff}'}e^2}{4\\pi\\epsilon_0 r}+\\frac{\\hbar^2\\ell(\\ell+1)}{2\\mu r^2},`} /> shaded where <InlineMath math="E>V_\mathrm{eff}" /></>,
+  }[radialMode];
 
   return (
     <div className="wavePlotsGrid">
-      <Chart
-        title="Radial"
-        subtitle={`R_${n}${l}(r)`}
-        xLabel="r (a0)"
-        yLabel="R_nl(r)"
-        spec={radialChart}
-      />
-      <Chart
-        title="Angular"
-        subtitle={`Y_${l}${m}(theta, phi=0) core`}
-        xLabel="theta"
-        yLabel="A_lm(theta)"
-        spec={angularChart}
-      />
+      <PlotCard modes={RADIAL_MODES} mode={radialMode} onMode={setRadialMode} subtitle={radialText}>
+        <LineChart spec={radialSpec} title={RADIAL_MODES.find(o => o.id === radialMode)!.name} xLabel="r (a₀)"
+          yLabel={{ P: 'P (a₀⁻¹)', R: 'R (a₀⁻³ᐟ²)', V: 'energy (eV)' }[radialMode] ?? ''} />
+      </PlotCard>
+      <PlotCard modes={ANGULAR_MODES} mode={angularMode} onMode={setAngularMode}
+        subtitle={angularMode === 'polar'
+          ? <><InlineMath math={`|${Y}|^2`} /> by direction, in a vertical plane; color is the sign of <InlineMath math="Y" /></>
+          : <><InlineMath math={`${Y}=\\Theta(\\theta)${m === 0 ? '' : basis === 'complex' ? `\\,e^{${m === 1 ? '' : m === -1 ? '-' : m}i\\phi}` : `\\${m > 0 ? 'cos' : 'sin'} ${Math.abs(m) === 1 ? '' : Math.abs(m)}\\phi`}`} />{thetaNodes(l, m).length > 0 ? '; dashed lines are nodal cones' : ''}</>}>
+        {angularMode === 'polar'
+          ? <PolarPlot l={l} m={m} basis={basis} />
+          : <LineChart spec={thetaSpec} title="Polar-angle factor" xLabel="θ" yLabel="Θ(θ)" />}
+      </PlotCard>
     </div>
   );
 }

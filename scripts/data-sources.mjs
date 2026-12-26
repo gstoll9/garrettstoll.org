@@ -43,6 +43,12 @@ export const SOURCES = [
       'National_open_licenses'] },
   { id: 'nist', name: 'NIST Atomic Spectroscopic Data Handbook', url: 'https://physics.nist.gov/PhysRefData/Handbook/',
     license: 'NIST_SRD_Terms', usedBy: ['/hydrogen'] },
+  // First ionization energies and ground-state terms, hand-entered in src/app/hydrogen/data/elements.ts
+  { id: 'nist-asd', name: 'NIST Atomic Spectra Database', url: 'https://www.nist.gov/pml/atomic-spectra-database',
+    license: 'NIST_SRD_Terms', usedBy: ['/hydrogen'] },
+  // Fundamental constants, hand-entered in src/app/hydrogen/utils/constants.ts
+  { id: 'codata', name: 'CODATA 2022 constants · NIST', url: 'https://physics.nist.gov/cuu/Constants/',
+    license: 'NIST_SRD_Terms', usedBy: ['/hydrogen'] },
   { id: 'horizons', name: 'JPL Horizons', url: 'https://ssd.jpl.nasa.gov/horizons/', license: 'JPL_Free_Use_With_Credit',
     usedBy: ['/solarsystem'] },
   { id: 'astronomyengine', name: 'astronomy-engine', url: 'https://github.com/cosinekitty/astronomy', license: 'MIT',
@@ -178,6 +184,15 @@ export const JOBS = [
     id: 'hydrogen-nist', kind: 'auto', everyDays: 730, sources: ['nist'],
     steps: [['python', 'src/app/hydrogen/nist/nistScraper.py'], ['python', 'src/app/hydrogen/nist/generateTs.py']],
     outputs: ['src/app/hydrogen/nist', 'src/app/hydrogen/data/nistSpectralLines.ts'],
+  },
+  {
+    id: 'hydrogen-constants', kind: 'manual', everyDays: 1460, sources: ['codata', 'nist-asd'],
+    outputs: ['src/app/hydrogen/utils/constants.ts', 'src/app/hydrogen/data/elements.ts'],
+    checklist: [
+      'CODATA re-adjusts the constants about every four years: update utils/constants.ts by hand from physics.nist.gov/cuu/Constants',
+      'Check ionizationEnergyEV and GROUND_TERMS in data/elements.ts against the NIST ASD ionization-energy form for H-Kr',
+      'npx vitest run tests/unit/hydrogen.test.ts',
+    ],
   },
   {
     id: 'solarsystem-moons', kind: 'manual', everyDays: 365, sources: ['horizons'],

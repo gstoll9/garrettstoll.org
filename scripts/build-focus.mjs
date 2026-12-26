@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FOCUSES } from './focuses.mjs';
 
-const UA = 'garrettstoll.info-worldmap/0.1 (https://github.com/gstoll9/garrettstoll.info)';
+const UA = 'garrettstoll.org-worldmap/0.1 (https://github.com/gstoll9/garrettstoll.org)';
 const OUT_DIR = path.resolve('public/worldmap/focus');
 const SHARD_SIZE = 250;
 

@@ -1,550 +1,273 @@
-"use client"
-import { Canvas, useThree, useFrame } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
-import { Suspense, useState, useMemo, useEffect, useRef } from 'react';
+'use client'
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Html, OrbitControls } from '@react-three/drei';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { InlineMath } from 'react-katex';
 import * as THREE from 'three';
-import { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import type { ElementData } from '../data/elements';
+import { BOHR_RADIUS_ANGSTROM } from '../utils/constants';
+import { orbitalLatex, orbitalText, radialQuantile, type Basis, type QuantumState } from '../utils/hydrogenic';
 import {
-  generateProbabilityGrid,
-  findProbabilityThreshold,
-  marchingCubes,
-  wavefunction
-} from '../utils/hydrogenCloud';
-import { effectiveNuclearCharge, approximateOrbitalEnergyEV, outermostSubshell } from '../utils/slater';
-import { Subshell } from '../data/elements';
+  buildOrbitalSlice, buildOrbitalSurface, cutawayWedge, densityThreshold, phaseOf,
+} from '../utils/orbitalMesh';
+import { phaseToRgb } from '../utils/phase';
+import { effectiveNuclearCharge } from '../utils/slater';
+import { isCutaway, lowerOrbital, type CloudView } from './OrbitalControls';
 
-const HYDROGEN_CONFIG: Subshell[] = [{ n: 1, l: 0, electrons: 1 }];
+// Every orbital is scaled to about this radius, so camera, lights and nucleus stay fixed from
+// 1s to n = 10 and for any Z; the scale bar carries the real size.
+const SCENE_RADIUS = 4;
+const FOV = 34;
+const AXIS_LENGTH = SCENE_RADIUS * 1.5;
+// Azimuth (about the orbital's z axis) the camera starts from, which the cutaway opens towards.
+const VIEW_AZIMUTH = 0.75;
+const VIEW_ELEVATION = 0.42;
+const PLAIN = new THREE.Color('#7db4ff');
+const COMPARE = new THREE.Color('#ffc46b');
+const BACKGROUND = '#04080f';
 
-interface ElectronCloudProps {
-  n?: number;
-  l?: number;
-  m?: number;
-  onStateChange?: (state: { n: number; l: number; m: number }) => void;
-  gridResolution?: number;
-  probabilityThreshold?: number;
-  // The selected element (defaults to hydrogen, Z=1, so this component behaves exactly as
-  // before when used without these props). `configuration` is that element's ground-state
-  // electron configuration, used to compute each subshell's Slater effective nuclear charge.
-  Z?: number;
-  elementSymbol?: string;
-  configuration?: Subshell[];
-  realIonizationEnergyEV?: number;
+const linearColor = (rgb: [number, number, number]) => new THREE.Color().setRGB(...rgb, THREE.SRGBColorSpace);
+
+function surfaceGeometry(
+  state: QuantumState, basis: Basis, probability: number, wedge: [number, number] | null, colored: boolean,
+): THREE.BufferGeometry {
+  const iso = densityThreshold(state, basis, probability);
+  const surface = buildOrbitalSurface(state, basis, iso, wedge ? [wedge[1], wedge[0] + 2 * Math.PI] : undefined);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(surface.positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(surface.normals, 3));
+  geometry.setIndex(new THREE.BufferAttribute(surface.indices, 1));
+  if (colored) {
+    const colors = new Float32Array(surface.positions.length);
+    const color = new THREE.Color();
+    surface.phases.forEach((p, i) => color.setRGB(...phaseToRgb(p), THREE.SRGBColorSpace).toArray(colors, 3 * i));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
+  return geometry;
 }
 
-// Projects a world-space length (along X at origin) to screen pixels each frame
-// and reports it via onWidth, throttled to only fire when it changes by >1px
-function ScaleBarMeasure({ scaleLen, onWidth }: { scaleLen: number; onWidth: (w: number) => void }) {
-  const { camera, size } = useThree();
-  const lastPx = useRef(0);
-  const v1 = useMemo(() => new THREE.Vector3(-scaleLen / 2, 0, 0), [scaleLen]);
-  const v2 = useMemo(() => new THREE.Vector3( scaleLen / 2, 0, 0), [scaleLen]);
+// The two cut faces: |ψ| as brightness, solid inside the surface and fading out beyond it.
+function sliceGeometry(
+  state: QuantumState, basis: Basis, probability: number, phi: number, rMax: number, colored: boolean,
+): THREE.BufferGeometry {
+  const slice = buildOrbitalSlice(state, basis, phi, rMax);
+  const level = Math.sqrt(densityThreshold(state, basis, probability));
+  const peak = slice.amplitude.reduce((max, a) => Math.max(max, Math.abs(a)), 0);
+  const plus = colored ? linearColor(phaseToRgb(phaseOf(state.m, basis, phi, 1))) : PLAIN;
+  const minus = colored ? linearColor(phaseToRgb(phaseOf(state.m, basis, phi, -1))) : PLAIN;
+  const colors = new Float32Array(slice.amplitude.length * 4);
+  slice.amplitude.forEach((a, i) => {
+    const c = a >= 0 ? plus : minus;
+    const mag = Math.abs(a);
+    const b = 0.24 + 0.76 * (mag / peak) ** 0.5;
+    colors.set([c.r * b, c.g * b, c.b * b, Math.min(1, (mag / level) ** 2)], 4 * i);
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(slice.positions, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4));
+  geometry.setIndex(new THREE.BufferAttribute(slice.indices, 1));
+  return geometry;
+}
+
+function useDisposable<T extends { dispose: () => void }>(items: T[]) {
+  useEffect(() => () => items.forEach(item => item.dispose()), [items]);
+}
+
+// Frames the orbital whatever the panel's shape, and keeps a light over the viewer's shoulder
+// so the shading reads from every side.
+function CameraRig({ onPixelsPerUnit }: { onPixelsPerUnit: (px: number) => void }) {
+  const { camera, size, invalidate } = useThree();
+  const light = useRef<THREE.DirectionalLight>(null);
+  const last = useRef(0);
+  const aspect = size.width / Math.max(1, size.height);
+
+  useEffect(() => {
+    const half = Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * Math.min(1, aspect);
+    const distance = (SCENE_RADIUS * 1.42) / half;
+    // The scene group maps the orbital's z axis to three's y (up).
+    camera.position.set(
+      distance * Math.cos(VIEW_ELEVATION) * Math.cos(VIEW_AZIMUTH),
+      distance * Math.sin(VIEW_ELEVATION),
+      -distance * Math.cos(VIEW_ELEVATION) * Math.sin(VIEW_AZIMUTH),
+    );
+    camera.lookAt(0, 0, 0);
+    invalidate();
+  }, [camera, aspect, invalidate]);
+
   useFrame(() => {
-    const p1 = v1.clone().project(camera);
-    const p2 = v2.clone().project(camera);
-    const px = Math.abs((p2.x - p1.x) / 2 * size.width);
-    if (Math.abs(px - lastPx.current) > 1) {
-      lastPx.current = px;
-      onWidth(px);
+    light.current?.position.copy(camera.position)
+      .addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion), 7)
+      .addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), -5);
+    const px = size.height / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * camera.position.length());
+    if (Math.abs(px - last.current) > 0.05) {
+      last.current = px;
+      onPixelsPerUnit(px);
     }
   });
-  return null;
+  return <directionalLight ref={light} intensity={2.1} />;
 }
 
-// Camera auto-framing: orbital radius scales as n²a₀, so pull back proportionally
-function CameraRig({ n, controlsRef }: { n: number; controlsRef: React.RefObject<OrbitControlsImpl | null> }) {
-  const { camera } = useThree();
-  useEffect(() => {
-    const dist = Math.max(5, n * n * 3.2);
-    const far = dist * 16;
-    camera.position.set(dist * 0.78, dist * 0.5, dist * 0.64);
-    camera.lookAt(0, 0, 0);
-    (camera as THREE.PerspectiveCamera).far = far;
-    camera.updateProjectionMatrix();
-
-    if (controlsRef.current) {
-      controlsRef.current.target.set(0, 0, 0);
-      controlsRef.current.update();
-    }
-  }, [camera, n, controlsRef]);
-  return null;
+function Axes() {
+  const lines = useMemo(() => {
+    const geometry = new THREE.BufferGeometry();
+    const a = AXIS_LENGTH;
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([-a, 0, 0, a, 0, 0, 0, -a, 0, 0, a, 0, 0, 0, -a, 0, 0, a], 3));
+    return [geometry];
+  }, []);
+  useDisposable(lines);
+  const ends: [string, [number, number, number]][] = [
+    ['x', [AXIS_LENGTH, 0, 0]], ['y', [0, AXIS_LENGTH, 0]], ['z', [0, 0, AXIS_LENGTH]],
+  ];
+  return (
+    <>
+      <lineSegments geometry={lines[0]}>
+        <lineBasicMaterial color="#8fa6cc" transparent opacity={0.38} />
+      </lineSegments>
+      {ends.map(([name, position]) => (
+        <Html key={name} position={position} center zIndexRange={[4, 0]} style={{ pointerEvents: 'none' }}>
+          <span className="axisLabel">{name}</span>
+        </Html>
+      ))}
+    </>
+  );
 }
 
-export default function ElectronCloud({
-  n: initialN = 2,
-  l: initialL = 1,
-  m: initialM = 0,
-  onStateChange,
-  gridResolution = 48,
-  probabilityThreshold = 0.50,
-  Z = 1,
-  elementSymbol = 'H',
-  configuration = HYDROGEN_CONFIG,
-  realIonizationEnergyEV,
-}: ElectronCloudProps) {
-  const [n, setN] = useState(initialN);
-  const [l, setL] = useState(initialL);
-  const [m, setM] = useState(initialM);
-  const [threshold, setThreshold] = useState(probabilityThreshold);
-  const [showPhase, setShowPhase] = useState(true);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [showLowerOrbital, setShowLowerOrbital] = useState(false);
-  // null = not toggled yet: CSS shows the panel expanded on desktop, collapsed on phones.
-  const [controlsOpen, setControlsOpen] = useState<boolean | null>(null);
-  const toggleControls = () =>
-    setControlsOpen(o => !(o ?? !window.matchMedia('(max-width: 768px)').matches));
-  const orbitControlsRef = useRef<OrbitControlsImpl>(null);
+// 1, 2 or 5 × 10^k, the largest that fits in `max`.
+function niceLength(max: number): number {
+  const mag = 10 ** Math.floor(Math.log10(max));
+  return ([5, 2, 1].find(v => v * mag <= max) ?? 1) * mag;
+}
+const trimmed = (v: number) => Number(v.toPrecision(3)).toString();
 
-  // Keep local controls in sync when parent-selected state changes from the text panel.
-  useEffect(() => {
-    const nextN = Math.max(1, Math.floor(initialN) || 1);
-    const nextL = Math.max(0, Math.min(Math.floor(initialL) || 0, nextN - 1));
-    const nextM = Math.max(-nextL, Math.min(Math.floor(initialM) || 0, nextL));
-    setN(nextN);
-    setL(nextL);
-    setM(nextM);
-  }, [initialN, initialL, initialM]);
+function ScaleBar({ pixelsPerBohr }: { pixelsPerBohr: number }) {
+  if (!(pixelsPerBohr > 0)) return null;
+  const length = niceLength(130 / pixelsPerBohr);
+  return (
+    <div className="scaleBar">
+      <i style={{ width: length * pixelsPerBohr }} />
+      <span>{trimmed(length)} a₀ = {trimmed(length * BOHR_RADIUS_ANGSTROM)} Å</span>
+    </div>
+  );
+}
 
-  const orbitalNames = ['s', 'p', 'd', 'f', 'g'];
+// The state in Dirac notation. Real orbitals are the combinations of |±m⟩ that phiFunction uses.
+function ketLatex({ n, l, m }: QuantumState, basis: Basis): string {
+  const ket = (v: number) => `|${n},${l},${v > 0 ? `{+}${v}` : v < 0 ? `{-}${-v}` : 0}\\rangle`;
+  if (basis === 'complex' || m === 0) return ket(m);
+  const am = Math.abs(m);
+  const evenPlus = am % 2 === 0;
+  return m > 0
+    ? `\\tfrac{1}{\\sqrt2}\\left(${ket(-am)}${evenPlus ? '+' : '-'}${ket(am)}\\right)`
+    : `\\tfrac{i}{\\sqrt2}\\left(${ket(-am)}${evenPlus ? '-' : '+'}${ket(am)}\\right)`;
+}
 
-  // The selected (n,l,m) rendered as a hydrogenic orbital with this subshell's Slater
-  // effective nuclear charge — this is the approximation at the heart of the "all atoms"
-  // model: no exact multi-electron solution exists, so each subshell is modeled as a
-  // hydrogen-like orbital with Z_eff = Z - sigma instead of the real Z=1 hydrogen orbital.
-  const renderN = n;
-  const renderL = l;
-  const renderM = m;
-  const renderZ = effectiveNuclearCharge(Z, configuration, n, l);
+function OrbitalLabel({ state, basis, view, symbol }: { state: QuantumState; basis: Basis; view: CloudView; symbol: string }) {
+  const { n, l, m } = state;
+  const radial = n - l - 1;
+  const angular = basis === 'complex' ? l - Math.abs(m) : l;
+  const alias = basis === 'complex' && m === 0 && l > 0 ? `=${orbitalLatex(state, 'real')}` : '';
+  return (
+    <div className="orbitalLabel" role="status" aria-label={`${symbol} ${orbitalText(state, basis)} orbital`}>
+      <div className="orbitalName"><InlineMath math={orbitalLatex(state, basis) + alias} /></div>
+      <div className="orbitalKet"><InlineMath math={ketLatex(state, basis)} /></div>
+      <div className="orbitalMeta">
+        {radial} radial + {angular} angular node{radial + angular === 1 ? '' : 's'}<br />
+        {(view.probability * 100).toFixed(0)}% of |ψ|² inside
+      </div>
+    </div>
+  );
+}
 
-  const outermost = useMemo(() => outermostSubshell(configuration), [configuration]);
-  const isOutermostSelected = outermost.n === n && outermost.l === l;
-  const approxOrbitalEnergyEV = approximateOrbitalEnergyEV(Z, configuration, n, l);
+type Props = {
+  state: QuantumState;
+  basis: Basis;
+  view: CloudView;
+  element: ElementData;
+  zEff: number;
+};
 
-  const [scaleBarPx, setScaleBarPx] = useState(80);
+export default function ElectronCloud({ state, basis, view, element, zEff }: Props) {
+  const { n, l, m } = state;
+  // Keeps the slider responsive while a heavier surface is rebuilt.
+  const probability = useDeferredValue(view.probability);
+  const cutaway = isCutaway(view, state);
+  const lower = view.compare ? lowerOrbital(state) : null;
+  const [pixelsPerUnit, setPixelsPerUnit] = useState(0);
 
-  // Compute nice round scale length for renderN
-  const scaleLen = useMemo(() => {
-    const raw = renderN * renderN * 5 / 3;
-    const mag = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 0.1))));
-    const niceVals = [1, 2, 5, 10];
-    return (niceVals.find(v => v * mag >= raw) ?? 10) * mag;
-  }, [renderN]);
+  // Meshes are built for Z = 1; dividing by Z_eff gives a₀.
+  const unitsPerBohrAtZ1 = useMemo(() => SCENE_RADIUS / radialQuantile(n, l, 0.95), [n, l]);
+  const unitsPerBohr = unitsPerBohrAtZ1 * zEff;
 
-  // Lower orbital preview: the (n-1) shell, rendered with *its own* Slater Z_eff (inner
-  // subshells are screened less, so they're always more tightly bound than the outer one).
-  const canShowLower = renderN > 1;
-  const lowerN = renderN - 1;
-  // For s orbitals (l=0) show the highest-l of the lower shell (e.g. 4s → 3d, 3s → 2p)
-  // For other orbitals keep the same l, clamped to the lower shell's max
-  const lowerL = renderL === 0 ? lowerN - 1 : Math.min(renderL, lowerN - 1);
-  const lowerM = Math.abs(renderM) <= lowerL ? renderM : 0;
-  const lowerZ = effectiveNuclearCharge(Z, configuration, lowerN, lowerL);
+  const geometries = useMemo(() => {
+    const s = { n, l, m };
+    const wedge = cutaway ? cutawayWedge(m, basis, VIEW_AZIMUTH) : null;
+    const rMax = (AXIS_LENGTH * 0.96) / unitsPerBohrAtZ1;
+    return {
+      surface: surfaceGeometry(s, basis, probability, wedge, view.phase),
+      slices: wedge ? wedge.map(phi => sliceGeometry(s, basis, probability, phi, rMax, view.phase)) : [],
+    };
+  }, [n, l, m, basis, probability, cutaway, view.phase, unitsPerBohrAtZ1]);
+  useDisposable(useMemo(() => [geometries.surface, ...geometries.slices], [geometries]));
 
-  const lowerGeometry = useMemo(() => {
-    if (!showLowerOrbital || !canShowLower) return null;
-    const { values, gridSize, extent } = generateProbabilityGrid(lowerN, lowerL, lowerM, gridResolution, lowerZ);
-    const isovalue = findProbabilityThreshold(values, threshold);
-    const { positions, indices } = marchingCubes(values, gridSize, extent, isovalue);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-    return geometry;
-  }, [showLowerOrbital, canShowLower, lowerN, lowerL, lowerM, gridResolution, threshold, lowerZ]);
-
-  // Generate the isosurface mesh with phase colors
-  const surfaceGeometry = useMemo(() => {
-    setIsGenerating(true);
-    
-    // Generate probability density grid
-    const { values, gridSize, extent } = generateProbabilityGrid(renderN, renderL, renderM, gridResolution, renderZ);
-    
-    // Find the isovalue that encloses the target probability
-    const isovalue = findProbabilityThreshold(values, threshold);
-    
-    // Extract isosurface using marching cubes
-    const { positions, indices } = marchingCubes(values, gridSize, extent, isovalue);
-    
-    // Compute per-vertex phase colors
-    const colors: number[] = [];
-    // Colorblind-safe cyclic palette (blue–orange, safe for deuteranopia/protanopia/tritanopia)
-    // Stops at t=[0, 0.25, 0.5, 0.75, 1.0] where t = (phase / (2π) + 0.5)
-    const cbStops: [number, number, number][] = [
-      [0.106, 0.165, 0.541], // #1B2A8A deep blue       t=0.00  (phase = -π)
-      [0.533, 0.800, 0.933], // #88CCEE light cyan-blue  t=0.25  (phase = -π/2)
-      [0.902, 0.478, 0.000], // #E67A00 deep orange      t=0.50  (phase = 0)
-      [0.988, 0.800, 0.604], // #FCCD9A pale peach       t=0.75  (phase = +π/2)
-      [0.106, 0.165, 0.541], // #1B2A8A deep blue       t=1.00  (phase = +π, wraps)
-    ];
-
-    function phaseToColor(phase: number): [number, number, number] {
-      const t = (phase / (2 * Math.PI) + 0.5); // 0 to 1
-      const scaled = t * (cbStops.length - 1);
-      const lo = Math.floor(scaled);
-      const hi = Math.min(lo + 1, cbStops.length - 1);
-      const frac = scaled - lo;
-      const a = cbStops[lo];
-      const b = cbStops[hi];
-      return [
-        a[0] + (b[0] - a[0]) * frac,
-        a[1] + (b[1] - a[1]) * frac,
-        a[2] + (b[2] - a[2]) * frac,
-      ];
-    }
-
-    for (let i = 0; i < positions.length; i += 3) {
-      const x = positions[i];
-      const y = positions[i + 1];
-      const z = positions[i + 2];
-      const r = Math.sqrt(x * x + y * y + z * z);
-      const theta = r > 0 ? Math.acos(Math.max(-1, Math.min(1, z / r))) : 0;
-      const phi = Math.atan2(y, x);
-      const psi = wavefunction(r, theta, phi, renderN, renderL, renderM, renderZ);
-      const phase = Math.atan2(psi.imag, psi.real); // -π to π
-      const [cr, cg, cb] = phaseToColor(phase);
-      colors.push(cr, cg, cb);
-    }
-    
-    // Create Three.js geometry
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-    
-    setIsGenerating(false);
-    return geometry;
-  }, [renderN, renderL, renderM, gridResolution, threshold, renderZ]);
-
-  const orbitalName = renderL < orbitalNames.length ? orbitalNames[renderL] : `l${renderL}`;
-  const stateLabel = `${renderN}${orbitalName}${renderM !== 0 ? ` (m=${renderM})` : ''}`;
-
-  const handleNChange = (newN: number) => {
-    const nextN = newN;
-    const nextL = l >= newN ? newN - 1 : l;
-    const nextM = Math.abs(m) > nextL ? 0 : m;
-    setN(nextN);
-    setL(nextL);
-    setM(nextM);
-    onStateChange?.({ n: nextN, l: nextL, m: nextM });
-  };
-
-  const handleLChange = (newL: number) => {
-    const nextL = newL;
-    const nextM = Math.abs(m) > newL ? 0 : m;
-    setL(nextL);
-    setM(nextM);
-    onStateChange?.({ n, l: nextL, m: nextM });
-    if (n > 1) setShowLowerOrbital(true);
-  };
+  const lowerN = lower?.n, lowerL = lower?.l, lowerM = lower?.m;
+  const lowerGeometry = useMemo(
+    () => (lowerN === undefined || lowerL === undefined || lowerM === undefined ? []
+      : [surfaceGeometry({ n: lowerN, l: lowerL, m: lowerM }, basis, probability, null, false)]),
+    [lowerN, lowerL, lowerM, basis, probability],
+  );
+  useDisposable(lowerGeometry);
+  // The lower orbital has its own screened charge but shares the scene's scale.
+  const lowerScale = lower
+    ? unitsPerBohr / effectiveNuclearCharge(element.Z, element.configuration, lower.n, lower.l) : 1;
 
   return (
     <div className="hydrogenCloudRoot">
-      {/* Controls */}
-      <div className={`hydrogenCloudControls${controlsOpen === null ? '' : controlsOpen ? ' open' : ' closed'}`}>
-        {/* The title is the collapse toggle; the chevron is drawn in CSS so the
-            not-yet-toggled default can differ per breakpoint. */}
-        <h3 style={{ margin: '0 0 6px 0', fontSize: '14px' }}>
-          <button type="button" className="hydrogenCloudControlsTitle" onClick={toggleControls}>
-            <span>{elementSymbol} (Z={Z}) — {stateLabel}</span>
-            <span className="hydrogenCloudControlsToggle" aria-hidden="true" />
-          </button>
-        </h3>
+      <OrbitalLabel state={state} basis={basis} view={view} symbol={element.symbol} />
+      <ScaleBar pixelsPerBohr={pixelsPerUnit * unitsPerBohr} />
 
-        <div className="hydrogenCloudControlsBody">
+      <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ fov: FOV, near: 0.1, far: 200, position: [14, 8, -13] }}
+        gl={{ antialias: true }} onCreated={({ gl }) => gl.setClearColor(new THREE.Color(BACKGROUND), 1)}>
+        <CameraRig onPixelsPerUnit={setPixelsPerUnit} />
+        <OrbitControls makeDefault enablePan={false} enableDamping dampingFactor={0.1}
+          minDistance={SCENE_RADIUS * 1.2} maxDistance={SCENE_RADIUS * 14} />
+        <ambientLight intensity={0.95} />
 
-        {/* Approximation vs. real-measurement comparison — the core of the all-atoms
-            model: this subshell modeled as a hydrogenic orbital with Slater's Z_eff,
-            compared against the element's real measured first ionization energy. */}
-        <div style={{ fontSize: '11px', opacity: 0.8, marginBottom: '12px', lineHeight: '1.6' }}>
-          Z<sub>eff</sub> (Slater) = <strong>{renderZ.toFixed(3)}</strong><br />
-          Approx. orbital energy = <strong>{approxOrbitalEnergyEV.toFixed(2)} eV</strong>
-          {isOutermostSelected && realIonizationEnergyEV !== undefined && (
-            <>
-              <br />
-              Approx. ionization energy ≈ <strong>{(-approxOrbitalEnergyEV).toFixed(2)} eV</strong>
-              {' '}(real: <strong>{realIonizationEnergyEV.toFixed(3)} eV</strong>)
-            </>
-          )}
-        </div>
-
-        {/* Quantum number dot-track selectors */}
-        {(() => {
-          const lLocked = n === 1;
-          const mLocked = l === 0;
-
-          function DotTrack({
-            label, values, selected, onSelect, locked, hint,
-          }: {
-            label: string;
-            values: number[];
-            selected: number;
-            onSelect: (v: number) => void;
-            locked: boolean;
-            hint?: string;
-          }) {
-            const R = 6; // circle radius px
-            const GAP = 22; // centre-to-centre spacing px
-            const trackW = Math.max(0, (values.length - 1) * GAP);
-            const svgW = trackW + R * 2;
-            const svgH = R * 2 + 2;
-            return (
-              <div style={{ marginBottom: '12px', opacity: locked ? 0.35 : 1, pointerEvents: locked ? 'none' : 'auto' }}>
-                <div style={{ marginBottom: '5px', fontSize: '12px', display: 'flex', alignItems: 'baseline', gap: '4px' }}>
-                  <span>{label}:</span>
-                  <span style={{ fontWeight: 'bold' }}>{selected}</span>
-                  {hint && <span style={{ fontSize: '10px', opacity: 0.55, fontStyle: 'italic' }}>{hint}</span>}
-                </div>
-                <svg width={svgW} height={svgH} style={{ display: 'block', overflow: 'visible' }}>
-                  {/* connecting line */}
-                  {values.length > 1 && (
-                    <line
-                      x1={R} y1={R + 1}
-                      x2={R + trackW} y2={R + 1}
-                      stroke="white" strokeWidth={1.5} strokeOpacity={0.4}
-                    />
-                  )}
-                  {values.map((v, i) => {
-                    const cx = R + i * GAP;
-                    const cy = R + 1;
-                    const active = v === selected;
-                    return (
-                      <circle
-                        key={v}
-                        cx={cx} cy={cy} r={R}
-                        fill={active ? 'white' : 'transparent'}
-                        stroke="white"
-                        strokeWidth={active ? 0 : 1.5}
-                        strokeOpacity={active ? 1 : 0.5}
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => onSelect(v)}
-                      />
-                    );
-                  })}
-                </svg>
-              </div>
-            );
-          }
-
-          const nValues = [1, 2, 3, 4];
-          const lValues = Array.from({ length: n }, (_, i) => i);
-          const mValues = Array.from({ length: 2 * l + 1 }, (_, i) => -l + i);
-
-          return (
-            <>
-              <DotTrack
-                label="n" values={nValues} selected={n}
-                onSelect={handleNChange} locked={false}
-              />
-              <DotTrack
-                label="l" values={lValues} selected={l}
-                onSelect={handleLChange} locked={lLocked}
-                hint={n === 1 ? 's only' : undefined}
-              />
-              <DotTrack
-                label="m" values={mValues} selected={m}
-                onSelect={(newM) => {
-                  setM(newM);
-                  onStateChange?.({ n, l, m: newM });
-                }} locked={mLocked}
-                hint={l === 0 ? 'm=0' : undefined}
-              />
-            </>
-          );
-        })()}
-
-        <div style={{ marginBottom: '10px' }}>
-          <label style={{ display: 'block', marginBottom: '5px' }}>
-            Probability: {(threshold * 100).toFixed(0)}%
-          </label>
-          <input
-            type="range"
-            min="0.5"
-            max="0.99"
-            step="0.01"
-            value={threshold}
-            onChange={(e) => setThreshold(parseFloat(e.target.value))}
-            style={{ width: '100%' }}
-          />
-        </div>
-
-        <div style={{ marginBottom: '10px' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: canShowLower ? 'pointer' : 'default', opacity: canShowLower ? 1 : 0.35 }}>
-            <input
-              type="checkbox"
-              checked={showLowerOrbital}
-              disabled={!canShowLower}
-              onChange={(e) => setShowLowerOrbital(e.target.checked)}
-            />
-            Show lower orbital
-            {canShowLower && (
-              <span style={{ opacity: 0.6, fontSize: '11px' }}>
-                ({lowerN}{orbitalNames[lowerL] ?? `l${lowerL}`})
-              </span>
-            )}
-          </label>
-        </div>
-
-        <div style={{ marginBottom: '10px' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={showPhase}
-              onChange={(e) => setShowPhase(e.target.checked)}
-            />
-            Show Phase
-          </label>
-        </div>
-
-        {showPhase && (
-          <div style={{ marginBottom: '10px' }}>
-            <div style={{ fontSize: '11px', marginBottom: '4px', opacity: 0.8 }}>Phase (arg ψ):</div>
-            <div style={{
-              height: '12px',
-              borderRadius: '4px',
-              background: 'linear-gradient(to right, #1B2A8A, #88CCEE, #E67A00, #FCCD9A, #1B2A8A)',
-            }} />
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', opacity: 0.7, marginTop: '2px' }}>
-              <span>−π</span><span>−π/2</span><span>0</span><span>+π/2</span><span>+π</span>
-            </div>
-          </div>
-        )}
-
-        <div style={{ fontSize: '12px', opacity: 0.8 }}>
-          {isGenerating ? 'Generating surface...' : `Grid: ${gridResolution}³`}
-        </div>
-        </div>
-      </div>
-
-      {/* 2D scale bar overlay */}
-      <div style={{
-        position: 'absolute',
-        bottom: '18px',
-        left: '50%',
-        transform: 'translateX(-50%)',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: '3px',
-        pointerEvents: 'none',
-      }}>
-        {/* bar with end ticks */}
-        <svg
-          width={scaleBarPx + 2}
-          height={14}
-          style={{ display: 'block', overflow: 'visible' }}
-        >
-          {/* left tick */}
-          <line x1={1} y1={0} x2={1} y2={13} stroke="white" strokeWidth={1.5} strokeOpacity={0.7} />
-          {/* horizontal bar */}
-          <line x1={1} y1={7} x2={scaleBarPx + 1} y2={7} stroke="white" strokeWidth={1.5} strokeOpacity={0.7} />
-          {/* right tick */}
-          <line x1={scaleBarPx + 1} y1={0} x2={scaleBarPx + 1} y2={13} stroke="white" strokeWidth={1.5} strokeOpacity={0.7} />
-        </svg>
-        <span style={{
-          color: 'white', fontSize: '11px', fontFamily: 'monospace',
-          opacity: 0.75, whiteSpace: 'nowrap',
-        }}>
-          {scaleLen} a₀ &nbsp;({(scaleLen * 0.529).toFixed(2)} Å)
-        </span>
-      </div>
-
-      {/* 3D Canvas */}
-      <Canvas
-        camera={{ position: [10, 4, 10], far: 180 }}
-        gl={{ antialias: true, alpha: true }}
-        onCreated={({ gl }) => {
-          gl.setClearColor(new THREE.Color('#02060f'), 1);
-          gl.toneMapping = THREE.ACESFilmicToneMapping;
-          gl.toneMappingExposure = 1.08;
-        }}
-        style={{ background: 'radial-gradient(circle at 50% 28%, #08162a 0%, #040b16 45%, #010307 100%)' }}
-      >
-        <Suspense fallback={null}>
-          <fog attach="fog" args={['#03070f', 50, 220]} />
-          <CameraRig n={renderN} controlsRef={orbitControlsRef} />
-          <ScaleBarMeasure scaleLen={scaleLen} onWidth={setScaleBarPx} />
-          <OrbitControls
-            ref={orbitControlsRef}
-            enableDamping
-            dampingFactor={0.08}
-            minDistance={Math.max(3.5, renderN * renderN * 1.8)}
-            maxDistance={renderN * renderN * 16}
-          />
-
-          {/* Lower orbital — two passes:
-               1. renderOrder=0 depthTest=false: faint tint visible everywhere (outside)
-               2. renderOrder=3 GreaterEqualDepth: bright only where it is BEHIND the
-                  already-drawn main orbital surface (inside the volume) */}
-          {lowerGeometry && (
-            <>
-              {/* faint outside pass */}
-              <mesh geometry={lowerGeometry} renderOrder={0}>
-                <meshStandardMaterial
-                  color="#FFB347"
-                  emissive="#FFB347"
-                  emissiveIntensity={0.1}
-                  transparent
-                  opacity={0.08}
-                  side={THREE.DoubleSide}
-                  depthTest={false}
-                  depthWrite={false}
-                />
-              </mesh>
-              {/* bright inside pass — draws only where fragment depth >= stored depth */}
-              <mesh geometry={lowerGeometry} renderOrder={3}>
-                <meshStandardMaterial
-                  color="#FFB347"
-                  emissive="#FFB347"
-                  emissiveIntensity={0.3}
-                  transparent
-                  opacity={0.55}
-                  side={THREE.DoubleSide}
-                  depthFunc={THREE.GreaterEqualDepth}
-                  depthWrite={false}
-                />
-              </mesh>
-            </>
-          )}
-
-          {/* Orbital Surface */}
-          <mesh geometry={surfaceGeometry}>
-            <meshPhysicalMaterial
-              vertexColors={showPhase}
-              color={showPhase ? '#b8d6ff' : '#72d9ff'}
-              emissive={showPhase ? '#36527c' : '#4dc6ef'}
-              emissiveIntensity={showPhase ? 0.22 : 0.34}
-              transparent
-              opacity={0.86}
-              side={THREE.DoubleSide}
-              metalness={0.03}
-              roughness={0.26}
-              clearcoat={0.45}
-              clearcoatRoughness={0.42}
-            />
-          </mesh>
-
-          {/* Wireframe overlay for better visibility */}
-          <lineSegments geometry={surfaceGeometry}>
-            <lineBasicMaterial color="white" opacity={0.08} transparent />
-          </lineSegments>
-
-          {/* Nucleus */}
+        {/* Physics convention: the quantization axis z points up. */}
+        <group rotation={[-Math.PI / 2, 0, 0]}>
+          <Axes />
           <mesh>
-            <sphereGeometry args={[Math.min(0.3 + Z * 0.01, 0.6), 16, 16]} />
-            <meshPhysicalMaterial
-              color={Z === 1 ? 'red' : '#FFC107'}
-              roughness={0.32}
-              metalness={0.08}
-            />
+            <sphereGeometry args={[0.055, 20, 20]} />
+            <meshBasicMaterial color="#ffffff" />
           </mesh>
 
-          {/* Lighting */}
-          <ambientLight intensity={0.42} />
-          <hemisphereLight args={['#9dc4ff', '#05080f', 0.42]} />
-          <pointLight position={[14, 12, 18]} intensity={0.95} color="#c8ddff" />
-          <pointLight position={[-16, -10, -12]} intensity={0.38} color="#98b8ff" />
+          <group scale={unitsPerBohrAtZ1}>
+            <mesh geometry={geometries.surface} renderOrder={1}>
+              {/* The key swaps the material when it switches between opaque and transparent. */}
+              <meshStandardMaterial
+                key={`${view.phase}-${!!lower}`}
+                vertexColors={view.phase}
+                color={view.phase ? '#ffffff' : PLAIN}
+                roughness={0.42}
+                metalness={0}
+                side={THREE.DoubleSide}
+                transparent={!!lower}
+                opacity={lower ? 0.34 : 1}
+                depthWrite={!lower}
+              />
+            </mesh>
+            {geometries.slices.map((geometry, i) => (
+              <mesh key={i} geometry={geometry} renderOrder={2}>
+                <meshBasicMaterial vertexColors transparent side={THREE.DoubleSide} depthWrite={false} />
+              </mesh>
+            ))}
+          </group>
 
-        </Suspense>
+          {lowerGeometry.map(geometry => (
+            <mesh key={geometry.uuid} geometry={geometry} scale={lowerScale}>
+              <meshStandardMaterial color={COMPARE} roughness={0.5} side={THREE.DoubleSide} />
+            </mesh>
+          ))}
+        </group>
       </Canvas>
     </div>
   );

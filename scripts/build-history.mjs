@@ -24,7 +24,7 @@ import { countrySlug } from './worldmap-geo.mjs';
 const SOURCE_URL = 'https://icr.ethz.ch/data/cshapes/CShapes-2.0.geojson';
 const OUT = path.resolve('public/worldmap/history/countries.json');
 const DB = path.resolve('public/worldmap/db');
-const UA = 'garrettstoll.info-worldmap/0.1 (https://github.com/gstoll9/garrettstoll.info)';
+const UA = 'garrettstoll.org-worldmap/0.1 (https://github.com/gstoll9/garrettstoll.org)';
 
 const [cacheDir] = process.argv.slice(2);
 if (!cacheDir) {

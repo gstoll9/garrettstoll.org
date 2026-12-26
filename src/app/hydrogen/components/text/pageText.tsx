@@ -1,38 +1,20 @@
 'use client';
 import { useState } from 'react';
-import Hydrogen from "./Hydrogen";
-import SchrodingerEquation from "./SchrodingerEquation";
-import './hydrogenTextToggle.css';
+import Theory from './Theory';
+import StateDetails from './StateDetails';
+import type { Basis, QuantumState } from '../../utils/hydrogenic';
 
-type HydrogenTextProps = {
-  n?: number;
-  l?: number;
-  m?: number;
-  onStateChange?: (state: { n: number; l: number; m: number }) => void;
-};
+type HydrogenTextProps = { state: QuantumState; basis: Basis; Z: number; zEff: number };
 
-export default function HydrogenText({ n, l, m, onStateChange }: HydrogenTextProps) {
-  const [text, setText] = useState<'SchrodingerEquation' | 'Hydrogen'>('SchrodingerEquation');
-
+export default function HydrogenText(props: HydrogenTextProps) {
+  const [tab, setTab] = useState<'state' | 'theory'>('state');
   return (
     <div>
-      <div className="hydrogenTextToggle">
-        <button
-          className={text === 'SchrodingerEquation' ? 'active' : ''}
-          onClick={() => setText('SchrodingerEquation')}
-        >
-          Live State
-        </button>
-        <button
-          className={text === 'Hydrogen' ? 'active' : ''}
-          onClick={() => setText('Hydrogen')}
-        >
-          General Formulas
-        </button>
+      <div className="segmented textTabs" role="group" aria-label="Equations panel">
+        <button type="button" aria-pressed={tab === 'state'} onClick={() => setTab('state')}>This state</button>
+        <button type="button" aria-pressed={tab === 'theory'} onClick={() => setTab('theory')}>Theory</button>
       </div>
-      {text === 'SchrodingerEquation'
-        ? <SchrodingerEquation n={n} l={l} m={m} onStateChange={onStateChange} />
-        : <Hydrogen />}
+      {tab === 'state' ? <StateDetails {...props} /> : <Theory />}
     </div>
   );
 }

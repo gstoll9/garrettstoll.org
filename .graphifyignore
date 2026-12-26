@@ -1,0 +1,12 @@
+# Scope for /graphify: source code and docs only.
+# Generated data and static assets
+public/
+
+# Raw source pages and API responses cached for provenance
+src/app/solarsystem/jpl/**/*.txt
+src/app/solarsystem/jpl/**/*.html
+src/app/solarsystem/jpl/**/*.json
+src/app/solarsystem/wikipedia/**/*.html
+src/app/solarsystem/wikipedia/**/*.json
+src/app/hydrogen/nist/**/*.html
+src/app/hydrogen/nist/**/*.json
